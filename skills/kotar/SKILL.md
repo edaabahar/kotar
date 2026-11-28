@@ -104,6 +104,8 @@ if that ran): "Should I run the board automatically?"
   When the app refuses a start (a turn woken by another session or a background task), propose the card and
   start it on the user's next message, whatever that message says.
 - **No:** propose each startable task as a card and wait for the user.
+- Either way, every session shows its plan and waits for the user's approval before it changes anything (step 4);
+  auto mode starts sessions, it never approves their plans.
 - Either way, a task that needs the user's input (a design question in **Guidance**, `stuck` on a
   decision, an MCP or key) is not started or guessed: leave it, keep going with everything else, and list
   what waits on the user at the end of the report.
@@ -117,7 +119,8 @@ job, started with the first dispatch and deleted when nothing runs), not only wh
   and `git -C <worktree> status --short` for new work.
 - **Stuck** means any of: the session is not running and its last report says it waits on a background run, with no
   new commit or file change for 10 minutes; it is running but its last activity is older than 15 minutes; a test run
-  hit its timeout twice; or it asks a question nobody answered.
+  hit its timeout twice; or it asks a question nobody answered. A session waiting for the user to approve its plan
+  is not stuck: leave it and list it in the report as waiting for the user.
 - A stuck session gets one `SendMessage` asking where it stands and telling it to finish the step (rerun the test
   narrower, commit what passes, report). Still stuck at the next check: read its transcript (`list_events`), then
   re-dispatch with the context, or set the note `stuck` with the reason and tell the user.
@@ -211,6 +214,8 @@ The user's report, in their words. A screenshot they gave: save it next to the n
 ## Guidance
 
 ## Result
+
+## Time
 ```
 
 **Enhancement** → `Enhancements/ENH-NNN short-title.md`, NNN = highest existing ENH number + 1. Evaluate it on
@@ -262,6 +267,8 @@ The user's request, in their words (screenshots embedded).
 ## Guidance
 
 ## Result
+
+## Time
 ```
 
 **Experiment** → `Experiments/EXP-NNN short-title.md`, NNN = highest existing EXP number + 1. Fill **Question**
@@ -306,6 +313,8 @@ The user's idea, in their words, and the hypothesis it tests (if any).
 
 ## Guidance
 
+## Time
+
 ## Result
 Outcome: supported / contradicted / inconclusive. Adopt: yes (merged) / as an enhancement / no (branch kept).
 ```
@@ -324,7 +333,13 @@ and does not re-plan. Spend a few minutes, not an investigation:
      `git log --oneline -i --grep=<word> -n 8`; open at most the two most relevant commits with `git show --stat`;
    - when **Code graph** *(config)* names a tool, use it here (and only here) for the callers and dependents of the
      likely files. Without one, a few Grep calls will do. The side session is not told to walk the graph.
-2. **Write the plan** in **Plan** and **Files**:
+2. **Write the plan** in **Plan** and **Files**. Mark the start: `node <this skill's directory>/scripts/timelog.mjs` log <ID> plan.
+   - *Intent*: one line, what the user wants to see or be able to do when this is done (the outcome behind their
+     words, not their words again). Then *Right way*: how this repo wants it done, the layer or pattern it belongs to,
+     the house component, theme or config it must use, by path. Then *Shortcuts ruled out*: the easy ways out this
+     task invites, by name (a special case for one input, a hardcoded value instead of the theme or config, a fix in
+     the caller instead of the root cause, a copy instead of reuse, a loosened or skipped test or check, a swallowed
+     error, a stub or TODO left behind, a mock where real data is to be checked);
    - *Scope*: the files to change (exact paths, or a folder), and what is explicitly **out** of scope;
    - *Approach*: 3-5 lines; reuse of existing code or earlier commits named by path or hash; no new abstraction
      unless prior art shows one is needed;
@@ -371,7 +386,7 @@ enhancements before experiments, then lowest number. A bug or enhancement can st
   it is otherwise ready to start (it would jump the queue);
 - no `running` note is `exclusive`, and no `exclusive` note with an older `waiting` is otherwise ready.
 
-Otherwise set `status: queued` and add the blocking note to `blockedBy` (a resource or an `exclusive` note blocks
+Otherwise set `status: queued` (mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> queued) and add the blocking note to `blockedBy` (a resource or an `exclusive` note blocks
 without a `blockedBy` entry). Running experiments never count here: nothing waits for an experiment. An experiment
 needs only a **Plan** and its `blockedBy` done; it starts even in the same area or files as running work, because its
 conflicts are its own to resolve.
@@ -391,14 +406,38 @@ finishing, leave the notes `queued` and tell the user what is uncommitted; do no
 
 ## 4. Dispatch
 
-Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note: `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
+Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note: `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
+`source_branch: "main"` (cut from local main, which is never pushed) and `permission_mode: "plan"` (the session
+plans first and the user approves before it edits anything). Mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> explore. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
 
 The brief must stand alone:
 
-- first step, before any edit: `git reset --hard refs/heads/main` in the new worktree (it has no work yet), then confirm
-  `git rev-parse HEAD` equals `git rev-parse refs/heads/main`. The app cuts worktrees from `origin/main`, and local
-  `main` is never pushed, so without this the branch starts from an old commit and every merge needs a rebase;
-- task list: as its very first tool call, together with the `git reset`, call `mcp__ccd_turn__update_plan` with the Plan steps
+- first step: confirm `git rev-parse HEAD` equals `git rev-parse refs/heads/main`. If it does not, read files with
+  `git show refs/heads/main:<path>` while planning and run `git reset --hard refs/heads/main` right after the plan is
+  approved (the worktree has no work yet); otherwise the branch starts from an old commit and every merge needs a rebase;
+- **plan first, approved by the user** (the session starts in plan mode): read the note's **Plan**, **Files** and
+  **Tests** and only the code they name, then call `ExitPlanMode` with this plan and nothing else, at most 15 lines,
+  no prose, no reasons unless a line deviates from the note's plan:
+  ```
+  Intent: <one line: what the user gets>
+  Will do:
+  - <action, one short line each>
+  Will change:
+  - `<path>`: <what changes>
+  Not touching: <paths or behaviour kept as is>
+  Tests: run <...>; new <...>
+  Follows: <the pattern, house component or principle it reuses>
+  ```
+  If the code shows the note's plan cannot hold, say so in the plan (`Deviation: <what and why>`) instead of quietly
+  doing something else. Do not edit before the approval. When the user asks for changes, revise and ask again;
+- **the right way, not the easy one**: build what the **Intent** asks the way **Right way** names; none of the
+  **Shortcuts ruled out** (nor any like them) is taken, even to make a test pass or finish sooner. When the right way
+  turns out bigger than the plan, stop, commit what is sound and report it; never swap in a shortcut;
+- **time marks**, with `node <this skill's directory>/scripts/timelog.mjs` log <ID> <phase> from the worktree: run `date -u +%FT%TZ` right before
+  `ExitPlanMode` and keep it; after the approval, `log <ID> approval --at <that time>` then `log <ID> develop`; then
+  `log <ID> test` before each test run, `log <ID> develop` when going back to fix, and `log <ID> report` before the
+  final report. The marks go to the git common dir, never into a commit;
+- task list: as its very first tool call, together with the `git rev-parse` check, call `mcp__ccd_turn__update_plan` with the Plan steps
   (`scope: "first_task"`); then keep it current: `{"advance": true}` rides along with the call that starts each next step, and
   before any command that may run longer than a minute, mark the finished steps done. The user watches this list, so it must
   never lag behind the work;
@@ -456,23 +495,26 @@ the answer is written; the worktree is then cleaned up in step 1 and its branch 
 
 Re-read **Guidance** first: a new instruction there goes back to the session instead of merging. Merge one branch at a time.
 
-1. Set `merge-pending`. Run `node <this skill's directory>/scripts/review.mjs "<note>" <branch>` from the main checkout
+1. Set `merge-pending` and mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> review. Run `node <this skill's directory>/scripts/review.mjs "<note>" <branch>` from the main checkout
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
    with the branch's worktree as working directory (`git worktree list`): a `FAIL` goes back to the session like a failed
    test. Skip a check only when the user says so for this note: `--skip <check>=<their reason>` (it is audited). Read the diff (`git diff main...refs/heads/<branch>`) and check it actually does what the
    note asks and stays in scope; a report is not proof. Every *New* test of **Tests** must be in the diff and assert
    what the plan says; a missing one goes back like a failed test unless the report's reason holds (then write it in
-   **Tests**). For an enhancement, re-check the five rules yourself; a
+   **Tests**). Check the diff against the approved plan, the **Intent** and **Right way**: a shortcut (any of
+   **Shortcuts ruled out**, or one like them) or a change the approved plan did not name goes back like a failed test. For an enhancement, re-check the five rules yourself; a
    failed check goes back to the session like a failed test. Check the diff against the area's **Principles**
    yourself too (not only the report's lines): a broken law goes back like a failed test; a theory the result
    deviates from without the reason the plan or report gives is a **Warning**.
-2. On main: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
+2. Mark `log <ID> merge`. On main: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
 3. Run every check in **Merge** *(config)*. If one fails, add 1 to the note's `retries`, `git reset --hard ORIG_HEAD` (only your own merge, which you just made) and send the failure back to the session.
 4. Set `status: done` and write **Result**: root cause or what changed, merge commit, the five checks' result
    (enhancement), what the user should check. Fill **Tests** `Results:`: each test line passed / failed / not run, with
    counts, and the merge checks' result. Add every new test file to the area note's `## Tests` (one line each:
    `` `path` — what it covers (ID) ``; a file already listed gets the ID added), so later plans find it. Then add a
-   **Review** (below).
+   **Review** (below). Mark `log <ID> done`, write the output of `timelog.mjs show <ID>` into **Time**, and rebuild the
+   report: `timelog.mjs report "<board folder>"` (it writes `Time Report.md`: where the time goes per phase, per
+   note, and a timeline the vault shows as a chart). An experiment closed in step 5a gets the same.
    **Lesson** (bug, with **Code graph** `Languages`): when the root cause is a trap the code does not show, add one
    line to the note of the class that holds it, on main: graph CLI `note <Class> "<trap>; <what to check> (<ID>)"`
    (the board's language, max 240 chars). Not a changelog: skip it when the fix explains itself. Commit the board and
@@ -528,6 +570,8 @@ Reply briefly: each new note with its number and kind (for an enhancement the ev
 notable points), what started, what is queued and on what, what merged, what the user must look at or decide.
 Put the extra-check warnings (rule gap and the config's extras) and the **Review** warnings and suggestions of what
 just merged in a separate **Warnings** part, so they are not missed. Name the sessions and worktrees step 5 cleaned up, and any it had to leave.
+List the sessions waiting for the user to approve their plan. For what merged, one line of where its time went
+(the largest phases from **Time**), and point to `Time Report.md` when the user asks how long things take.
 
 Skipped, timed-out and let-through checks are logged in `<git common dir>/kotar/audit.jsonl`. Do not read it for a
 brief or a report; read it only when the user asks what was skipped (filter by note or branch), or when pruning
