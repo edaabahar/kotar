@@ -2,6 +2,7 @@
 // A mark starts a phase and ends the note's previous one; `done` ends the last.
 // Usage (from anywhere in the repo):
 //   node timelog.mjs log <ID> <phase> [--at <ISO time>]   mark a phase start (plan, queued, explore, approval, develop, test, report, review, merge, done)
+//   node timelog.mjs now                                  open notes: phase now, its seconds, test seconds so far (the watch, step 0b)
 //   node timelog.mjs show <ID>                            the note's `## Time` lines: seconds per phase, total
 //   node timelog.mjs report <board folder>                writes "<board>/Time Report.md" (phase totals, per note, gantt)
 import fs from 'fs';
@@ -47,6 +48,17 @@ export function show(sp, id) {
   return [...Object.entries(t).map(([p, s]) => `- ${p}: ${fmt(s)}`), `- total: ${fmt(all)}`].join('\n');
 }
 
+// One line per note still open: "<ID> <phase> <s in it> test <s of all test phases>".
+export function now(marks, at = Date.now()) {
+  const last = {};
+  for (const m of marks) if (!last[m.id] || Date.parse(m.at) >= Date.parse(last[m.id].at)) last[m.id] = m;
+  const sp = spans(marks, at);
+  return Object.keys(last).filter((id) => last[id].phase !== 'done').sort().map((id) => {
+    const cur = sp[id].at(-1), test = sp[id].filter((x) => x.phase === 'test').reduce((a, x) => a + x.s, 0);
+    return `${id} ${cur.phase} ${cur.s} test ${test}`;
+  }).join('\n');
+}
+
 export function report(sp, now = new Date()) {
   const ids = Object.keys(sp).filter((id) => sp[id].length).sort();
   const phases = [...new Set(ids.flatMap((id) => sp[id].map((x) => x.phase)))];
@@ -81,10 +93,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [cmd, a, b, flag, at] = process.argv.slice(2);
   const file = logFile();
   if (cmd === 'log') log(file, a, b, flag === '--at' ? at : undefined);
+  else if (cmd === 'now') console.log(now(read(file)) || 'No open notes.');
   else if (cmd === 'show') console.log(show(spans(read(file)), a));
   else if (cmd === 'report') {
     if (!a) throw new Error('usage: report <board folder>');
     fs.writeFileSync(path.join(a, 'Time Report.md'), report(spans(read(file))));
     console.log(path.join(a, 'Time Report.md'));
-  } else throw new Error('usage: node timelog.mjs log <ID> <phase> [--at <ISO>] | show <ID> | report <board folder>');
+  } else throw new Error('usage: node timelog.mjs log <ID> <phase> [--at <ISO>] | now | show <ID> | report <board folder>');
 }

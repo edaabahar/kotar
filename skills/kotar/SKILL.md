@@ -119,9 +119,15 @@ job, started with the first dispatch and deleted when nothing runs), not only wh
   and `git -C <worktree> status --short` for new work.
 - **Stuck** means any of: the session is not running and its last report says it waits on a background run, with no
   new commit or file change for 10 minutes; it is running but its last activity is older than 15 minutes; a test run
-  hit its timeout twice; or it asks a question nobody answered. A session waiting for the user to approve its plan
+  hit its timeout twice; it asks a question nobody answered; or it is **over its test budget**: `timelog.mjs now`
+  shows its `test` phase (all its test time so far, `timelog.mjs show <ID>`) past the note's *Budget*, or it says it
+  waits on its own background test run for longer than the budget left. A test run is not progress: "the tests are
+  still running" is never a reason to wait. A session waiting for the user to approve its plan
   is not stuck: leave it and list it in the report as waiting for the user.
-- A stuck session gets one `SendMessage` asking where it stands and telling it to finish the step (rerun the test
+- A session over its test budget gets no question: `SendMessage` it at once to kill its own test processes, commit
+  what passes and send its final report with what was not run; its work goes to step 5, where **Merge** runs the
+  rest on main. Count it as a nudge.
+- Any other stuck session gets one `SendMessage` asking where it stands and telling it to finish the step (rerun the test
   narrower, commit what passes, report). Still stuck at the next check: read its transcript (`list_events`), then
   re-dispatch with the context, or set the note `stuck` with the reason and tell the user.
 - Finished but unmerged work found this way goes to step 5 at once. Report changes only; a quiet check says nothing.
@@ -136,6 +142,7 @@ General stalls (any project):
 | Sign | Cause | Fix to send |
 |---|---|---|
 | rebase conflicts at merge | worktree cut from stale `origin/main` | the brief's first step (`git reset --hard refs/heads/main`); a worktree with work already: rebase on `refs/heads/main` |
+| session waits on its own long test run (background chunks, reruns, timeouts) | the test scope grew past the plan's *Budget* | kill its test processes, commit what passes, report what was not run; merge runs the rest on main |
 | one test fails in a full run, passes alone | a known order-dependent or timing flake | rerun it alone; when it passes, report it as the flake instead of debugging it |
 | session idle, last message a question | it waits on an answer or a permission | answer a factual question with `SendMessage`; a product question goes to **Guidance** and the user |
 | session waits for a tool, device, port or server to be free | another session holds a machine resource | add it to both notes' `needs` (and to **Resources** *(config)* if new); the note with the older `waiting` (else the earlier `started`) keeps it, tell the other session to commit and stop, and set that note `queued` |
@@ -209,6 +216,7 @@ The user's report, in their words. A screenshot they gave: save it next to the n
 ## Tests
 - Run:
 - New:
+- Budget:
 - Results:
 
 ## Guidance
@@ -262,6 +270,7 @@ The user's request, in their words (screenshots embedded).
 ## Tests
 - Run:
 - New:
+- Budget:
 - Results:
 
 ## Guidance
@@ -309,6 +318,7 @@ The user's idea, in their words, and the hypothesis it tests (if any).
 ## Tests
 - Run:
 - New:
+- Budget:
 - Results:
 
 ## Guidance
@@ -348,13 +358,15 @@ and does not re-plan. Spend a few minutes, not an investigation:
    - **Tests** (the test strategy, decided here, not by the session):
      - *Run*: the existing tests that cover the change, with the command for each, narrowest first. Find them from
        the graph CLI `impact <file>` (its `tests` line), the area note's `## Tests`, and test files named after the
-       changed ones. Add the scope and why: these tests only (one place), the area's suite (shared code in the area),
-       or a full run (shared code with many dependents, a schema or save format). Do not add what **Merge** *(config)*
-       runs anyway; say "Merge runs the rest";
+       changed ones. Add the scope and why: these tests only (one place) or the area's suite (shared code in the area).
+       Never a full or folder-wide run in a session: **Merge** *(config)* runs that once, on main; say "Merge runs the rest";
      - *New*: each test to write, with its file path and the one thing it asserts (a bug: a test that reproduces the
        symptom and fails before the fix; an enhancement: the new logic and its edge cases; an experiment: the
        **Measure**, when a test can take it). Or `none: <why>` (visual only, config, docs, no logic a test can reach);
        the "Done when" names these tests;
+     - *Budget*: the most seconds the session may spend running tests, all runs together: `S` 120, `M` 300, `L` 600.
+       Raise it only from measured time (the note's area in `Time Report.md` shows its tests need more: that time plus
+       half, said in the plan). Pick *Run* lines that fit it;
    - *Risks*: shared files, data or saves that could break, callers of shared code;
    - flags: `needs` lists the machine resources the work uses that only one session can use at a time (the names in
      **Resources** *(config)*: a tool or editor, a device, a port, a GPU, a shared server or database);
@@ -449,6 +461,11 @@ The brief must stand alone:
   must fail before the fix and pass after; show both). Do not widen the test scope; a planned test that turns out
   impossible or pointless is reported with the reason, not silently dropped. A failure in a *Run* test that also fails
   on `refs/heads/main` is reported as pre-existing, with the output;
+- **test budget**: the *Budget* in **Tests** is a hard limit for all test runs together. Run tests in the foreground
+  with a timeout of the budget left, never in the background to wait on. Run only the *Run* lines and the new tests:
+  no folder-wide or full runs, no merge rehearsal (the merge runs those once, on main). A failing test is rerun alone,
+  once; a timeout is not rerun bigger or in pieces. When the budget is spent, stop testing: commit what passes and
+  report what was not run. Merge catches the rest; an hour of waiting on tests is never worth it;
 - bug: find the root cause in this repo's code;
 - enhancement: the **Evaluation** and the reference files to read (deviate only with a reason in the report);
 - experiment: the **Question** and **Measure**; take the measurement and report it with the evidence (numbers,
@@ -465,12 +482,6 @@ The brief must stand alone:
   hypothesis the plan names gets evidence: say whether the result supports or contradicts it;
 - **Checks** *(config)*, when there are rows: before the final report, run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
   in the worktree; fix every `FAIL`; list `WARN` and `SLOW` lines in the report (a `SLOW` check was not verified);
-- **Merge rehearsal**, only when this dispatch leaves 2 or more board sessions running at once (count the `running`
-  notes, this one included; experiments count too): before the final report, run the test checks of **Merge**
-  *(config)* in the worktree the way the merge will run them on main (the same suites, in the same order, named in the
-  brief). A failure that also fails on `refs/heads/main` without this branch is reported as pre-existing, with the
-  output, instead of being debugged. Alone, a session skips this: the merge runs those checks anyway, and parallel
-  merges are where an order or timing failure surfaces late and costs a retry;
 - every item in **Brief** *(config)*: project rules files, setup, tests, lint, docs, screenshots;
 - the note's `needs`, when set: the session may use those resources; finding any other one busy, it commits and reports
   instead of waiting for it, and for `exclusive` it is told it runs alone;
