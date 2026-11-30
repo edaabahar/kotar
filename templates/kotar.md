@@ -38,6 +38,13 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 | Resource | Used by | Free check (optional) |
 |---|---|---|
 
+## Models
+<!-- Optional. Planner and Review run as subagents; Build is the side session's model by note size (a note's `model:` wins).
+     The app starts side sessions only at or below the orchestrating session's own model. -->
+- Planner: fable
+- Build: S sonnet, M opus, L opus
+- Review: fable
+
 ## Known stalls
 | Seen | Sign | Cause | Fix to send |
 |---|---|---|---|

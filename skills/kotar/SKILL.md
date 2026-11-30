@@ -23,6 +23,8 @@ Its sections fill in the gaps marked *(config)* below:
   The per-file notes' **Notlar** are the repo's own lessons; kotar itself holds none.
 - **Resources** (optional): machine resources only one session can use at a time (a tool or editor, a device, a
   port, a GPU, a shared server), with an optional command that tells whether one is free; notes name them in `needs`.
+- **Models** (optional): which model plans, builds and reviews. Defaults: `Planner: fable`, `Build: S sonnet, M opus,
+  L opus`, `Review: fable`. A note's `model:` overrides the build model for that note.
 - **Checks** (optional): micro checks, one table row each: name, mode (`block` stops the merge, `warn` only
   reports; the user picks), file globs, time budget in seconds, command (`{files}` = the matching files). They run
   only on the changed files and the files that use them (`scripts/checks.mjs`).
@@ -98,14 +100,13 @@ Extra checks (they do not block the build; they make you warn the user):
 The first time `/kotar` runs in a session, ask the user one question before anything else (after **First run**
 if that ran): "Should I run the board automatically?"
 
-- **Yes:** auto mode is on for the rest of the session. Start every task that step 3 allows as soon as it is
+- **Yes:** auto mode is on for the rest of the session. You approve every plan yourself (step 2c) and start every
+  task that step 3 allows as soon as it is
   unblocked, in parallel whenever the files do not overlap (a shared `area` alone does not block), merge each
   finished branch (step 5) and start what it unblocks, without asking or waiting for the user to click a card.
   When the app refuses a start (a turn woken by another session or a background task), propose the card and
   start it on the user's next message, whatever that message says.
-- **No:** propose each startable task as a card and wait for the user.
-- Either way, every session shows its plan and waits for the user's approval before it changes anything (step 4);
-  auto mode starts sessions, it never approves their plans.
+- **No:** the user approves each plan (step 2c); propose each startable task as a card and wait for the user.
 - Either way, a task that needs the user's input (a design question in **Guidance**, `stuck` on a
   decision, an MCP or key) is not started or guessed: leave it, keep going with everything else, and list
   what waits on the user at the end of the report.
@@ -122,8 +123,7 @@ job, started with the first dispatch and deleted when nothing runs), not only wh
   hit its timeout twice; it asks a question nobody answered; or it is **over its test budget**: `timelog.mjs now`
   shows its `test` phase (all its test time so far, `timelog.mjs show <ID>`) past the note's *Budget*, or it says it
   waits on its own background test run for longer than the budget left. A test run is not progress: "the tests are
-  still running" is never a reason to wait. A session waiting for the user to approve its plan
-  is not stuck: leave it and list it in the report as waiting for the user.
+  still running" is never a reason to wait.
 - A session over its test budget gets no question: `SendMessage` it at once to kill its own test processes, commit
   what passes and send its final report with what was not run; its work goes to step 5, where **Merge** runs the
   rest on main. Count it as a nudge.
@@ -201,6 +201,8 @@ blockedBy: []
 needs: []
 exclusive: false
 waiting:
+approved:
+model:
 ---
 # BUG-NNN Short title
 
@@ -246,6 +248,8 @@ blockedBy: []
 needs: []
 exclusive: false
 waiting:
+approved:
+model:
 ---
 # ENH-NNN Short title
 
@@ -299,6 +303,8 @@ blockedBy: []
 needs: []
 exclusive: false
 waiting:
+approved:
+model:
 ---
 # EXP-NNN Short title
 
@@ -334,8 +340,13 @@ change, or the other way), move it to the other folder under the next free numbe
 
 ## 2b. Plan each note (before it can start)
 
-A note is not startable until it has a **Plan**. The plan is made here, by you, once; the side session executes it
-and does not re-plan. Spend a few minutes, not an investigation:
+A note is not startable until it has an approved **Plan**. The plan is made here, once; the side session executes
+it and does not re-plan. The **Planner** model *(config: Models)* makes it: start one `Agent` subagent per note with
+`model` set to it (default `fable`), give it the note's path, the board and areas folders and this step (items 1-4),
+and have it return the **Plan**, **Files** and **Tests** text, the flags and the short plan of step 2c; you write
+them into the note. Notes plan in parallel (several `Agent` calls in one message). The planner reads, it never
+edits. When the Agent tool or that model is not available, plan yourself and say so in the report.
+Mark the start: `node <this skill's directory>/scripts/timelog.mjs` log <ID> plan. Spend a few minutes, not an investigation:
 
 1. **Prior art.** Look for similar work already done, cheapest source first:
    - the `done` notes: same `area`, or a **Files** entry in common; read their **Result** and **Review**;
@@ -343,7 +354,7 @@ and does not re-plan. Spend a few minutes, not an investigation:
      `git log --oneline -i --grep=<word> -n 8`; open at most the two most relevant commits with `git show --stat`;
    - when **Code graph** *(config)* names a tool, use it here (and only here) for the callers and dependents of the
      likely files. Without one, a few Grep calls will do. The side session is not told to walk the graph.
-2. **Write the plan** in **Plan** and **Files**. Mark the start: `node <this skill's directory>/scripts/timelog.mjs` log <ID> plan.
+2. **Write the plan** in **Plan** and **Files**:
    - *Intent*: one line, what the user wants to see or be able to do when this is done (the outcome behind their
      words, not their words again). Then *Right way*: how this repo wants it done, the layer or pattern it belongs to,
      the house component, theme or config it must use, by path. Then *Shortcuts ruled out*: the easy ways out this
@@ -383,12 +394,36 @@ and does not re-plan. Spend a few minutes, not an investigation:
    area note; add it only on the user's yes.
 4. If prior art shows the item is already done or nearly so, say so in **Plan** and tell the user instead of building it again.
 
+## 2c. Approve the plan
+
+Each plan comes with a short version, at most 15 lines, no prose, no reasons unless a line deviates from the note:
+
+```
+Intent: <one line: what the user gets>
+Will do:
+- <action, one short line each>
+Will change:
+- `<path>`: <what changes>
+Not touching: <paths or behaviour kept as is>
+Tests: run <...>; new <...>; budget <s>
+Follows: <the pattern, house component or principle it reuses>
+```
+
+- **Auto mode on:** approve it yourself: check it against the note (the request is met, nothing outside **Files**,
+  no ruled-out shortcut, tests and budget set) and send it back to the planner once if not. Write `approved:
+  <time> (auto)` and go on; the user is not asked.
+- **Auto mode off:** put the short plans to the user with `AskUserQuestion` (up to 4 notes per call, one question
+  each: the short plan as the question, options "Approve" and "Change"; their own text arrives as Other). Write
+  `approved: <time>` on Approve; on a change, revise the plan with the planner and ask again.
+
+Mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> approval when the short plan is ready.
+
 ## 3. Decide what can start
 
 Go through `new` and `queued` notes in all folders, highest `priority` first; at equal `priority` bugs before
 enhancements before experiments, then lowest number. A bug or enhancement can start only if all hold:
 
-- it has a **Plan** (step 2b);
+- it has a **Plan** (step 2b) and `approved` is set (step 2c);
 - every note in `blockedBy` is `done`;
 - no `running` bug or enhancement has the same `area`;
 - it shares no file in **Files** with a `running` bug or enhancement. Treat the shared files listed in `Bug Board.md`
@@ -400,7 +435,7 @@ enhancements before experiments, then lowest number. A bug or enhancement can st
 
 Otherwise set `status: queued` (mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> queued) and add the blocking note to `blockedBy` (a resource or an `exclusive` note blocks
 without a `blockedBy` entry). Running experiments never count here: nothing waits for an experiment. An experiment
-needs only a **Plan** and its `blockedBy` done; it starts even in the same area or files as running work, because its
+needs only an approved **Plan** and its `blockedBy` done; it starts even in the same area or files as running work, because its
 conflicts are its own to resolve.
 
 **Waiting order.** When a note is ready except for a resource or an `exclusive` note, write the current time into its
@@ -419,34 +454,21 @@ finishing, leave the notes `queued` and tell the user what is uncommitted; do no
 ## 4. Dispatch
 
 Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note: `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
-`source_branch: "main"` (cut from local main, which is never pushed) and `permission_mode: "plan"` (the session
-plans first and the user approves before it edits anything). Mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> explore. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
+`source_branch: "main"` (cut from local main, which is never pushed) and `model` from **Models** *(config)*: the note's
+`model:`, else the **Build** model for its `size` (default `S` sonnet, `M` and `L` opus). The app accepts only a model
+at or below this session's own; when it refuses or ignores one, say so in the report. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
 
 The brief must stand alone:
 
-- first step: confirm `git rev-parse HEAD` equals `git rev-parse refs/heads/main`. If it does not, read files with
-  `git show refs/heads/main:<path>` while planning and run `git reset --hard refs/heads/main` right after the plan is
-  approved (the worktree has no work yet); otherwise the branch starts from an old commit and every merge needs a rebase;
-- **plan first, approved by the user** (the session starts in plan mode): read the note's **Plan**, **Files** and
-  **Tests** and only the code they name, then call `ExitPlanMode` with this plan and nothing else, at most 15 lines,
-  no prose, no reasons unless a line deviates from the note's plan:
-  ```
-  Intent: <one line: what the user gets>
-  Will do:
-  - <action, one short line each>
-  Will change:
-  - `<path>`: <what changes>
-  Not touching: <paths or behaviour kept as is>
-  Tests: run <...>; new <...>
-  Follows: <the pattern, house component or principle it reuses>
-  ```
-  If the code shows the note's plan cannot hold, say so in the plan (`Deviation: <what and why>`) instead of quietly
-  doing something else. Do not edit before the approval. When the user asks for changes, revise and ask again;
+- first step: confirm `git rev-parse HEAD` equals `git rev-parse refs/heads/main`; if not, `git reset --hard
+  refs/heads/main` (the worktree has no work yet), otherwise the branch starts from an old commit and every merge
+  needs a rebase;
+- **the plan is approved**: build it as written, without re-planning or asking for approval again. If the code shows
+  it cannot hold, stop, commit what is sound and report `Deviation: <what and why>`; never quietly do something else;
 - **the right way, not the easy one**: build what the **Intent** asks the way **Right way** names; none of the
   **Shortcuts ruled out** (nor any like them) is taken, even to make a test pass or finish sooner. When the right way
   turns out bigger than the plan, stop, commit what is sound and report it; never swap in a shortcut;
-- **time marks**, with `node <this skill's directory>/scripts/timelog.mjs` log <ID> <phase> from the worktree: run `date -u +%FT%TZ` right before
-  `ExitPlanMode` and keep it; after the approval, `log <ID> approval --at <that time>` then `log <ID> develop`; then
+- **time marks**, with `node <this skill's directory>/scripts/timelog.mjs` log <ID> <phase> from the worktree: `log <ID> develop` first; then
   `log <ID> test` before each test run, `log <ID> develop` when going back to fix, and `log <ID> report` before the
   final report. The marks go to the git common dir, never into a commit;
 - task list: as its very first tool call, together with the `git rev-parse` check, call `mcp__ccd_turn__update_plan` with the Plan steps
@@ -510,7 +532,9 @@ Re-read **Guidance** first: a new instruction there goes back to the session ins
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
    with the branch's worktree as working directory (`git worktree list`): a `FAIL` goes back to the session like a failed
    test. Skip a check only when the user says so for this note: `--skip <check>=<their reason>` (it is audited). Read the diff (`git diff main...refs/heads/<branch>`) and check it actually does what the
-   note asks and stays in scope; a report is not proof. Every *New* test of **Tests** must be in the diff and assert
+   note asks and stays in scope; a report is not proof. The **Review** model *(config: Models, default `fable`)*
+   does the judgment part: one `Agent` subagent with that `model`, given the note, the diff command and the checks
+   below (tests, shortcuts and plan, five checks, principles), returns each failure with file and line; you act on it. Every *New* test of **Tests** must be in the diff and assert
    what the plan says; a missing one goes back like a failed test unless the report's reason holds (then write it in
    **Tests**). Check the diff against the approved plan, the **Intent** and **Right way**: a shortcut (any of
    **Shortcuts ruled out**, or one like them) or a change the approved plan did not name goes back like a failed test. For an enhancement, re-check the five rules yourself; a
@@ -581,7 +605,7 @@ Reply briefly: each new note with its number and kind (for an enhancement the ev
 notable points), what started, what is queued and on what, what merged, what the user must look at or decide.
 Put the extra-check warnings (rule gap and the config's extras) and the **Review** warnings and suggestions of what
 just merged in a separate **Warnings** part, so they are not missed. Name the sessions and worktrees step 5 cleaned up, and any it had to leave.
-List the sessions waiting for the user to approve their plan. For what merged, one line of where its time went
+List the plans waiting for the user's approval (auto mode off). For what merged, one line of where its time went
 (the largest phases from **Time**), and point to `Time Report.md` when the user asks how long things take.
 
 Skipped, timed-out and let-through checks are logged in `<git common dir>/kotar/audit.jsonl`. Do not read it for a
