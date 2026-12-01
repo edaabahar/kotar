@@ -80,6 +80,20 @@ note ids). `node <this skill's directory>/scripts/principles.mjs "<areas folder>
 (the areas folder is `Areas/` in the board, or the board's own, e.g. `Alanlar/`); `--status` lists every hypothesis
 with its evidence and whether to promote or drop it. They belong to the repo, like lessons; kotar holds none.
 
+**Decisions are asked, never only reported.** Everything that waits on the user's decision is put to them with
+`AskUserQuestion`, never left as a line in a report, a note or **Guidance** alone. That covers every place below that
+says ask, propose, tell the user or "only on the user's yes": a product or design question (from a note or a
+session's report), a plan to approve (auto mode off), a `stuck` note that needs their call, an experiment to adopt,
+a principle, lesson, rule or **Checks** row to add, change or retire, a sorting doubt, and uncommitted work on main.
+- One call, up to 4 questions, each standing on its own: the note id and title, the choice in one line, 2-4 short
+  options with the recommended one first ("(Recommended)") and one line on what each does. More than 4: ask the most
+  blocking first, the rest in the next call.
+- Ask at the end of the turn, after everything else is started, merged and written: a waiting question stops this
+  session, so the board must keep moving without it. When board sessions are still running and the turn was woken by
+  the watch or a session (not by the user), keep the questions (write each into its note's **Guidance** as
+  `Question: ...`) and ask them all on the user's next message or as soon as nothing is running.
+- Write the answer into the note's **Guidance** (`Answer: ...`, with the date) and act on it in the same turn.
+
 Argument: free text with one or more items. Empty argument means skip step 2.
 Invoking `/kotar` is the user's standing approval to start side sessions for these items, to merge their
 branches into local `main` and to commit the board. It does not cover `git push`; never push.
@@ -609,7 +623,8 @@ future plans find it in step 2b. When the same flag shows up in three `done` not
 ## 6. Report
 
 Reply briefly: each new note with its number and kind (for an enhancement the evaluation's notable points; for an experiment its question and measure),
-notable points), what started, what is queued and on what, what merged, what the user must look at or decide.
+notable points), what started, what is queued and on what, what merged, what the user must look at. Decisions are not
+listed here: they are asked right after the report (**Decisions are asked** above).
 Put the extra-check warnings (rule gap and the config's extras) and the **Review** warnings and suggestions of what
 just merged in a separate **Warnings** part, so they are not missed. Name the sessions and worktrees step 5 cleaned up, and any it had to leave.
 List the plans waiting for the user's approval (auto mode off). For what merged, one line of where its time went
