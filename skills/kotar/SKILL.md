@@ -24,7 +24,14 @@ Its sections fill in the gaps marked *(config)* below:
 - **Resources** (optional): machine resources only one session can use at a time (a tool or editor, a device, a
   port, a GPU, a shared server), with an optional command that tells whether one is free; notes name them in `needs`.
 - **Models** (optional): which model plans, builds and reviews. Defaults: `Planner: opus`, `Build: S sonnet, M opus,
-  L opus`, `Review: opus`. A note's `model:` overrides the build model for that note.
+  L opus`, `Review: opus`, `Hard: fable`. A note's `model:` overrides the build model for that note.
+  **Hard** (the most capable and costly model) plans or reviews a note only when it is really needed, never by default:
+  - plan: `size: L` that cannot be split; a change to an architecture, schema, save format or shared code with many
+    dependents (graph CLI `impact` lists more than ~15 files); a replan after a `Deviation` report, or after a merge sent
+    the work back for a shortcut or a plan miss; or the user asks for it in **Guidance**;
+  - review: the plan was made by **Hard**; the note's `retries` is 1 or more; or the diff is over ~400 lines or touches
+    the shared files of the conflict rule.
+  Name each use in the report with its reason, one line.
 - **Checks** (optional): micro checks, one table row each: name, mode (`block` stops the merge, `warn` only
   reports; the user picks), file globs, time budget in seconds, command (`{files}` = the matching files). They run
   only on the changed files and the files that use them (`scripts/checks.mjs`).
@@ -342,7 +349,7 @@ change, or the other way), move it to the other folder under the next free numbe
 
 A note is not startable until it has an approved **Plan**. The plan is made here, once; the side session executes
 it and does not re-plan. The **Planner** model *(config: Models)* makes it: start one `Agent` subagent per note with
-`model` set to it (default `opus`), give it the note's path, the board and areas folders and this step (items 1-4),
+`model` set to it (default `opus`; **Hard** only on the triggers of **Models**), give it the note's path, the board and areas folders and this step (items 1-4),
 and have it return the **Plan**, **Files** and **Tests** text, the flags and the short plan of step 2c; you write
 them into the note. Notes plan in parallel (several `Agent` calls in one message). The planner reads, it never
 edits. When the Agent tool or that model is not available, plan yourself and say so in the report.
@@ -532,7 +539,7 @@ Re-read **Guidance** first: a new instruction there goes back to the session ins
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
    with the branch's worktree as working directory (`git worktree list`): a `FAIL` goes back to the session like a failed
    test. Skip a check only when the user says so for this note: `--skip <check>=<their reason>` (it is audited). Read the diff (`git diff main...refs/heads/<branch>`) and check it actually does what the
-   note asks and stays in scope; a report is not proof. The **Review** model *(config: Models, default `opus`)*
+   note asks and stays in scope; a report is not proof. The **Review** model *(config: Models, default `opus`; **Hard** only on its triggers)*
    does the judgment part: one `Agent` subagent with that `model`, given the note, the diff command and the checks
    below (tests, shortcuts and plan, five checks, principles), returns each failure with file and line; you act on it. Every *New* test of **Tests** must be in the diff and assert
    what the plan says; a missing one goes back like a failed test unless the report's reason holds (then write it in

@@ -44,6 +44,7 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 - Planner: opus
 - Build: S sonnet, M opus, L opus
 - Review: opus
+- Hard: fable  <!-- only when really needed: an unsplittable L, architecture or schema change, a replan, a retried merge, a big diff -->
 
 ## Known stalls
 | Seen | Sign | Cause | Fix to send |
