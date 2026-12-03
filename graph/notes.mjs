@@ -20,7 +20,8 @@ export function readManualNotes(file) {
   const txt = fs.readFileSync(file, "utf8");
   const m = txt.match(MARKER_RE);
   if (!m) return "";
-  return txt.slice(m.index + m[0].length).replace(/^\s*## Notlar\s*/, "").trim();
+  // Kept as written: a note may hold its own sections (e.g. "## Sorumluluk") above "## Notlar".
+  return txt.slice(m.index + m[0].length).trim();
 }
 
 // The description's first sentence, at most 220 characters.
@@ -76,8 +77,8 @@ function render(g, n, manual) {
     ids.length && `- **Değişiklikler:** ${more(ids, CAP_CHANGES, (id) => (g.board[id] ? link(g.board[id]) : id))}`,
     "",
     MARKER,
-    "## Notlar",
-    manual ? manual + "\n" : "",
+    // A hand-written part with no heading of its own (or none yet) goes under "## Notlar".
+    ...(manual.startsWith("## ") ? [manual + "\n"] : ["## Notlar", manual ? manual + "\n" : ""]),
   ];
   return out.filter((l) => l !== 0 && l !== undefined && l !== null && l !== false).join("\n");
 }

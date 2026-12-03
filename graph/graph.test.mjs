@@ -49,6 +49,13 @@ assert.match(q.classInfo("Box"), /a trap/);
 assert.match(q.noteAdd("test/box_test.gd", "a test trap"), /Added/);
 assert.doesNotMatch(notes.writeAllNotes(core.buildGraph()), /notes kept/, "a test note with lessons is kept quietly");
 assert.match(fs.readFileSync(path.join(dir, "vault/Kod/test/box_test.md"), "utf8"), /a test trap/);
+// A section of its own above "## Notlar" survives regeneration, once, and noteAdd still lands under Notlar.
+const boxNote = path.join(dir, "vault/Kod/Box.md");
+fs.writeFileSync(boxNote, fs.readFileSync(boxNote, "utf8").replace("## Notlar", "## Sorumluluk\nDraws the box only.\n\n## Notlar"));
+notes.writeAllNotes(core.buildGraph());
+const kept = fs.readFileSync(boxNote, "utf8");
+assert.match(kept, /## Sorumluluk\nDraws the box only\.\n\n## Notlar\n- 2026-01-01: keep me\n- \d{4}-\d\d-\d\d: a trap/);
+assert.equal(kept.match(/## Notlar/g).length, 1);
 assert.deepEqual(q.lessonNames("- 2026-01-01: BUG-001/002: mouse_entered/exited ile değil; `PictureBox.fit(side)` ve stat_run_*.json, ihtiyaç picture_box_test"), ["mouse_entered", "exited", "PictureBox", "picture_box_test"].filter((n) => n !== "exited"));
 assert.match(q.noteAdd("Box", "BUG-002: draw_it ve gone_helper kullan, box_test bakar"), /Added/);
 const st = q.stale();
