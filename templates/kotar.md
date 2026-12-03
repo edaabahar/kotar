@@ -7,6 +7,7 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 - Obsidian vault root: `vault/`
 - List script: yes  <!-- yes: the open/done lists and Board.canvas are rebuilt whenever notes change -->
 - Commit: `git add <board folder> && git commit -m "Board: <what changed>" -- <board folder>`
+- Push: ask  <!-- ask: asked once at the first merge, then saved here as yes (push main after every merge) or no -->
 
 ## Brief
 <!-- Items added to every side session's brief -->

@@ -40,7 +40,7 @@ Use `AskUserQuestion`, one question per decision, before writing anything:
    your uncommitted work is untouched?" Default no. Never create a worktree without a yes.
 5. **Commit**: "Commit these files to `<branch>`?" with the file list. Default yes, but ask. Use
    `git add <only the created files> && git commit -m "Kotar: set up" -- <those files>`; never `git add -A`.
-6. **Push**: "Push `<branch>` to `<remote>`?" Default **no**. Kotar otherwise never pushes. Ask only after a commit exists.
+6. **Push**: "Push `<branch>` to `<remote>`?" Default **no**. Otherwise kotar pushes only as `Push` in `.claude/kotar.md` says (asked once). Ask only after a commit exists.
 
 Each answer covers only that action; a yes to commit is not a yes to push.
 

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Counts } from '../types'
-import { boardDir, statusOf, tally } from './count'
+import { boardDir, statusOf, tally, withLocalMain } from './count'
 
 const counts = atom({ plugin: 'kotar', key: 'counts' } as const, null)
 const PANE = 'kotar'
@@ -41,6 +41,15 @@ export const register: Register = on => {
     $.clock.every(15000, () => refresh($))
     return next(e)
   })
+
+  // Worktree sessions start from local main, not origin/main: the board merges into local main.
+  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
+    let isBoard = false
+    try {
+      isBoard = await $.fs.exists(`${await $.session.cwd()}/.claude/kotar.md`)
+    } catch {}
+    return next(isBoard ? withLocalMain(e) : e)
+  }).catch(($, e, next) => next(e)) // a failed guard never blocks a start
 
   on('turn.complete', async ($, e, next) => {
     await refresh($)

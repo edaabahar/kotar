@@ -13,7 +13,8 @@ or merge; you do. All state lives in the notes, never in your memory or this con
 Everything project-specific lives in the project's `.claude/kotar.md`. Read it before anything else.
 Its sections fill in the gaps marked *(config)* below:
 
-- **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs.
+- **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
+  `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each merge.
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
 - **Merge**: checks to run on main after a merge, and what to do when they fail.
 - **Known stalls**: known stalls (sign → fix), used by step 0b.
@@ -96,7 +97,11 @@ a principle, lesson, rule or **Checks** row to add, change or retire, a sorting 
 
 Argument: free text with one or more items. Empty argument means skip step 2.
 Invoking `/kotar` is the user's standing approval to start side sessions for these items, to merge their
-branches into local `main` and to commit the board. It does not cover `git push`; never push.
+branches into local `main` and to commit the board. Pushing follows `Push` in **Board** *(config)*: `yes` pushes main
+after each merge (step 5), `no` never pushes, and `ask` (or no line) asks the user once, the first time a merge
+lands: "Push main to origin after every merge from now on?" with "Yes, always" and "No, never". Write the answer into
+`.claude/kotar.md` as `Push: yes` or `Push: no`, commit it with the board, and never ask again; the user changes it
+there. Side sessions never push.
 
 ## The five checks (enhancements)
 
@@ -475,7 +480,7 @@ finishing, leave the notes `queued` and tell the user what is uncommitted; do no
 ## 4. Dispatch
 
 Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note: `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
-`source_branch: "main"` (cut from local main, which is never pushed) and `model` from **Models** *(config)*: the note's
+`source_branch: "main"` (cut from local main, never from `origin/main`; kotar's hook adds it when missing) and `model` from **Models** *(config)*: the note's
 `model:`, else the **Build** model for its `size` (default `S` sonnet, `M` and `L` opus). The app accepts only a model
 at or below this session's own; when it refuses or ignores one, say so in the report. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
 
@@ -576,6 +581,8 @@ Re-read **Guidance** first: a new instruction there goes back to the session ins
    (the board's language, max 240 chars). Not a changelog: skip it when the fix explains itself. Commit the board and
    the notes folder.
    **Clean up** its worktree and branch now, as in step 1 (the note is `done`).
+   **Push**, when `Push: yes`: `git push origin main` after the board commit. Never force: a rejected push (origin
+   has commits main lacks) stops pushing for this run; ask the user once how to bring them in, and change nothing.
 5. Go back to step 3 and start anything this unblocked.
 
 A note you cannot move forward gets `stuck` with the reason in **Result**.
