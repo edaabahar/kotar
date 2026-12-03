@@ -16,7 +16,7 @@ Its sections fill in the gaps marked *(config)* below:
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
   `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each merge.
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
-- **Merge**: checks to run on main after a merge, and what to do when they fail.
+- **Merge**: checks to run on main once per merge batch (step 5), and what to do when they fail.
 - **Known stalls**: known stalls (sign → fix), used by step 0b.
 - **Enhancement checks**: the five checks and their reference files, plus extra warning-only checks.
 - **Code graph** (optional): `Languages` turns on kotar's built-in graph (the `code-graph` MCP tools; per-file notes
@@ -181,7 +181,7 @@ General stalls (any project):
   - session still running: leave it.
   - session idle with commits reporting finished work: go to step 5 for it (an experiment: step 5a).
   - session idle, nothing to show, or gone: read its last report if there is one; set `stuck` with the reason, or re-dispatch if the cause is clearly transient.
-- Finish `merge-pending` notes (step 5).
+- Finish `merge-pending` notes (step 5): review the ones not yet reviewed, and land the batch when it is due.
 - **Clean up** finished worktrees with `node <this skill's directory>/../cleanup/scripts/worktrees.mjs` from the main
   checkout (`list`, then `remove <paths...>`; the rules are in `/kotar:cleanup`): a worktree whose note is `done` goes
   (`--unmerged --wip`: its branch and any leftover change are kept as commits), and so does one whose branch is merged
@@ -229,6 +229,7 @@ exclusive: false
 waiting:
 approved:
 model:
+group: []
 ---
 # BUG-NNN Short title
 
@@ -276,6 +277,7 @@ exclusive: false
 waiting:
 approved:
 model:
+group: []
 ---
 # ENH-NNN Short title
 
@@ -331,6 +333,7 @@ exclusive: false
 waiting:
 approved:
 model:
+group: []
 ---
 # EXP-NNN Short title
 
@@ -464,6 +467,14 @@ without a `blockedBy` entry). Running experiments never count here: nothing wait
 needs only an approved **Plan** and its `blockedBy` done; it starts even in the same area or files as running work, because its
 conflicts are its own to resolve.
 
+**Group notes that belong together.** Notes that would otherwise wait on each other only because they share an
+`area` or **Files** (or form a `blockedBy` chain), and that are worked on together more easily than apart (the same
+screen, the same module, one fix that touches both), run as **one session**: at most 3 notes, bugs and enhancements
+only (no experiment), none `exclusive`, sizes together at most `L`, every one planned and approved. Write the other
+notes' wikilinks into each note's `group`. The group starts when its first note can start and the others are blocked
+only by each other; it is dispatched once (step 4) and merged once (step 5). Do not group just to fill a session:
+unrelated notes run in parallel sessions instead.
+
 **Waiting order.** When a note is ready except for a resource or an `exclusive` note, write the current time into its
 `waiting` once and keep it until it starts. For a resource, the oldest `waiting` goes first whatever the `priority`
 (`priority` orders only notes that wait for nothing); the user can change that in **Guidance**. An `exclusive` note
@@ -479,10 +490,12 @@ finishing, leave the notes `queued` and tell the user what is uncommitted; do no
 
 ## 4. Dispatch
 
-Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note: `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
+Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note (one per group, step 3): `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
 `source_branch: "main"` (cut from local main, never from `origin/main`; kotar's hook adds it when missing) and `model` from **Models** *(config)*: the note's
 `model:`, else the **Build** model for its `size` (default `S` sonnet, `M` and `L` opus). The app accepts only a model
-at or below this session's own; when it refuses or ignores one, say so in the report. Set the note to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
+at or below this session's own; when it refuses or ignores one, say so in the report. A group (step 3) gets one
+session: the biggest `size`'s model, the notes' **Budget**s added up, and a brief that holds every note's part below,
+in `blockedBy` order, with one commit per note (its ID first in the message) and one report line set per note. Set the note (each note of a group) to `status: running`, fill `session` with the `local_…` id and `branch` when known, and `started` with the current time (ISO 8601, `date -u +%FT%TZ`); clear `waiting`.
 
 The brief must stand alone:
 
@@ -552,13 +565,24 @@ the answer is written; the worktree is then cleaned up in step 1 and its branch 
 
 ## 5. Merge (when a session reports, or from step 1)
 
-Re-read **Guidance** first: a new instruction there goes back to the session instead of merging. Merge one branch at a time.
+Re-read **Guidance** first: a new instruction there goes back to the session instead of merging.
+
+**Merge in batches.** The **Merge** *(config)* checks are the expensive part, and a session already ran its own
+tests, so they run once per batch on main, not once per branch. Review each branch as it reports (step 1 below) and
+keep it `merge-pending` with `Review: passed` in **Result**; land the batch (steps 2-3) when one of these holds:
+- nothing else is `running` that could join (no bug or enhancement session still working);
+- a `new` or `queued` note waits on a batch member (`blockedBy`, the same `area` or files): it needs it on main;
+- the oldest reviewed branch has waited 30 minutes, or the batch holds 4 branches;
+- a member must land alone: **Hard** was used for it, it changes a schema, save format or the shared files of the
+  conflict rule, or it had `retries` (then land it first, alone, and batch the rest after).
+Branches in one batch are compatible by construction (step 3 never runs two in the same area or files at once).
 
 1. Set `merge-pending` and mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> review. Run `node <this skill's directory>/scripts/review.mjs "<note>" <branch>` from the main checkout
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
    with the branch's worktree as working directory (`git worktree list`): a `FAIL` goes back to the session like a failed
    test. Skip a check only when the user says so for this note: `--skip <check>=<their reason>` (it is audited). Read the diff (`git diff main...refs/heads/<branch>`) and check it actually does what the
-   note asks and stays in scope; a report is not proof. The **Review** model *(config: Models, default `opus`; **Hard** only on its triggers)*
+   note asks and stays in scope; a report is not proof. A group branch is reviewed once per note: that note's
+   commits and plan, and `review.mjs`'s `outside` and `plan-missed` lines ignore the files of the group's other notes. The **Review** model *(config: Models, default `opus`; **Hard** only on its triggers)*
    does the judgment part: one `Agent` subagent with that `model`, given the note, the diff command and the checks
    below (tests, shortcuts and plan, five checks, principles), returns each failure with file and line; you act on it. Every *New* test of **Tests** must be in the diff and assert
    what the plan says; a missing one goes back like a failed test unless the report's reason holds (then write it in
@@ -567,9 +591,14 @@ Re-read **Guidance** first: a new instruction there goes back to the session ins
    failed check goes back to the session like a failed test. Check the diff against the area's **Principles**
    yourself too (not only the report's lines): a broken law goes back like a failed test; a theory the result
    deviates from without the reason the plan or report gives is a **Warning**.
-2. Mark `log <ID> merge`. On main: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
-3. Run every check in **Merge** *(config)*. If one fails, add 1 to the note's `retries`, `git reset --hard ORIG_HEAD` (only your own merge, which you just made) and send the failure back to the session.
-4. Set `status: done` and write **Result**: root cause or what changed, merge commit, the five checks' result
+2. Mark `log <ID> merge` for each member. Keep `git rev-parse HEAD` as the batch base, then on main, one branch after
+   the other: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
+3. Run every check in **Merge** *(config)* once, on the whole batch. If one fails: find the member it belongs to (the
+   failing test or file is in its diff), `git reset --hard <batch base>` (only your own merges, which you just made),
+   re-merge the other members and run the checks again; the failing member gets 1 more `retries` and the failure goes
+   back to its session. When the failure belongs to no single member, land them one at a time instead, checks after
+   each, to find it.
+4. For each member of the batch (each note of a group): set `status: done` and write **Result**: root cause or what changed, merge commit, the five checks' result
    (enhancement), what the user should check. Fill **Tests** `Results:`: each test line passed / failed / not run, with
    counts, and the merge checks' result. Add every new test file to the area note's `## Tests` (one line each:
    `` `path` — what it covers (ID) ``; a file already listed gets the ID added), so later plans find it. Then add a
@@ -580,8 +609,8 @@ Re-read **Guidance** first: a new instruction there goes back to the session ins
    line to the note of the class that holds it, on main: graph CLI `note <Class> "<trap>; <what to check> (<ID>)"`
    (the board's language, max 240 chars). Not a changelog: skip it when the fix explains itself. Commit the board and
    the notes folder.
-   **Clean up** its worktree and branch now, as in step 1 (the note is `done`).
-   **Push**, when `Push: yes`: `git push origin main` after the board commit. Never force: a rejected push (origin
+   **Clean up** its worktree and branch now, as in step 1 (the note is `done`; a group's when all its notes are).
+   **Push**, when `Push: yes`: `git push origin main` once after the batch's board commit. Never force: a rejected push (origin
    has commits main lacks) stops pushing for this run; ask the user once how to bring them in, and change nothing.
 5. Go back to step 3 and start anything this unblocked.
 
