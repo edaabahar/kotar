@@ -513,7 +513,9 @@ The brief must stand alone:
 - task list: as its very first tool call, together with the `git rev-parse` check, call `mcp__ccd_turn__update_plan` with the Plan steps
   (`scope: "first_task"`); then keep it current: `{"advance": true}` rides along with the call that starts each next step, and
   before any command that may run longer than a minute, mark the finished steps done. The user watches this list, so it must
-  never lag behind the work;
+  never lag behind the work: one step per kind of work (no step that only says "read" or "reset" when it is done in the
+  same few calls as the next), and the step shown as running is always the one being worked on. kotar's hook reminds
+  the session after a few tool calls with no plan change;
 - the symptom or request, area and any **Guidance** text, and the note's full path (read only);
 - the **Plan** and **Files**, copied in full: stay inside the scope, follow the approach, reuse what it names. Do not
   widen the scope and do not go exploring the codebase beyond what the plan needs. If the work cannot be done inside

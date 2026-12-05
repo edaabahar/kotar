@@ -2,12 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Counts } from '../types'
-import { boardDir, statusOf, tally, withLocalMain } from './count'
+import { boardDir, isWorktree, PLAN_TOOL, planReminder, statusOf, tally, withLocalMain } from './count'
 
 const counts = atom({ plugin: 'kotar', key: 'counts' } as const, null)
 const PANE = 'kotar'
 
 let isOpened = false // the pane opens once per load, so a person's close stays closed
+let isSideSession: boolean | undefined // a worktree session of a board; decided on the first tool call
+let callsSinceUpdate = 0 // tool calls since the task list last changed; resets on reload, which only delays a reminder
 let isPlaced = false // a surface draws the pane (desktop widget); where none does, the band below stands in
 
 // Reads the board named in <project>/.claude/kotar.md; no kotar.md, no band.
@@ -50,6 +52,22 @@ export const register: Register = on => {
     } catch {}
     return next(isBoard ? withLocalMain(e) : e)
   }).catch(($, e, next) => next(e)) // a failed guard never blocks a start
+
+  // Keeps a side session's task list moving: a lagging plan gets a reminder on each further tool result.
+  on('tool.call', async ($, e, next) => {
+    if (e.tool === PLAN_TOOL) {
+      callsSinceUpdate = 0
+      return next(e)
+    }
+    if (isSideSession === undefined) {
+      const cwd: string = await $.session.cwd()
+      isSideSession = isWorktree(cwd) && (await $.fs.exists(`${cwd}/.claude/kotar.md`))
+    }
+    const r = await next(e)
+    if (!isSideSession || r.deny !== undefined) return r
+    const note = planReminder(++callsSinceUpdate)
+    return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
+  }).catch(($, e, next) => next(e)) // a failed reminder never blocks a tool
 
   on('turn.complete', async ($, e, next) => {
     await refresh($)
