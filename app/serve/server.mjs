@@ -94,6 +94,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
   function beats() {
     const now = Date.now();
     for (const p of store.projects()) {
+      derive(p.id); // a lease that stopped renewing turns from live to gone here
       for (const t of store.nodes(p.id, 'task').filter((n) => ['running', 'merge-pending'].includes(n.props.status))) {
         const last = store.eventsFor(t.id).at(-1);
         const age = now - Date.parse(last?.at ?? t.updated_at);
@@ -208,7 +209,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
       if (b === 'task') return { ...board.taskGet(p, c), history: store.eventsFor(`${p}:task:${c}`).slice(-50), time: board.timeShow(p, c) };
       if (b === 'inbox') return board.inbox(p);
       if (b === 'startable') return board.startable(p);
-      if (b === 'derived') return derived.get(p)?.d ?? derive(p);
+      if (b === 'derived') return derive(p);
       if (b === 'time') return { report: board.timeReport(p), now: board.timeNow(p) };
       if (b === 'principles') return board.principles(p);
       if (b === 'sessions') return sessions(p);

@@ -56,6 +56,7 @@ assert.match((await until((m) => m.type === 'reject' && m.id === 2)).why, /inten
 const lease = await post('/api/lease', { project: 'p', session: 'A', host: 'h1' });
 assert.deepEqual(lease, { ok: true });
 assert.equal((await post('/api/lease', { project: 'p', session: 'B', host: 'h2' })).holder.host, 'h1');
+assert.equal((await get('/api/p/p/derived')).lease.live, true);
 const first = await get('/api/wait?project=p'); // no since: answers at once with where the log is
 assert.deepEqual(first, { seq: store.lastSeq(), events: [] });
 const since = store.lastSeq();
