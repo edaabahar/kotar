@@ -93,12 +93,13 @@ async function render() {
   if (document.querySelector('details.menu[open]')) return; // a live event must not close the menu in use
   const r = route();
   if (r.view !== 'task') lastView = VIEWS[r.view] ? r.view : 'board';
+  const d = r.p ? derived.get(r.p) : null;
+  let side = null;
   try {
-    const d = r.p ? derived.get(r.p) : null;
-    const [main, panel, side] = await Promise.all([
+    side = await renderSide(r, d); // first, so a failing view still leaves the navigation
+    const [main, panel] = await Promise.all([
       r.p ? VIEWS[lastView](r.p) : projects(),
-      r.p && r.view === 'task' ? VIEWS.task(r.p, r.key) : null,
-      renderSide(r, d)]);
+      r.p && r.view === 'task' ? VIEWS.task(r.p, r.key) : null]);
     const focus = document.activeElement?.id;
     if (document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT') return; // don't wipe typing
     const was = $panel.dataset.k;
@@ -106,19 +107,33 @@ async function render() {
     swap($app, `${r.p}/${lastView}`, [pageHead(r.p, lastView, d), main]);
     $panel.hidden = !panel;
     swap($panel, panel ? r.key : '', panel ? [panel] : []);
+    syncInert();
     if (focus) document.getElementById(focus)?.focus();
     if (panel && was !== r.key) document.getElementById('panel-h')?.focus();
     else if (!panel && was) [...$app.querySelectorAll('a')].find((a) => a.getAttribute('href') === `#/${r.p}/task/${was}`)?.focus();
   } catch (e) {
+    if (side) swap($side, 'side', side);
+    $panel.hidden = true;
+    swap($panel, '', []);
+    syncInert();
     $app.replaceChildren(h('p.bad', {}, e.message));
   }
 }
-// Replace a pane's content; when it shows the same thing as before (key), keep its scroll and that of its board columns.
+// Under 900px the panel covers the page: the list behind it leaves the tab order and the screen reader.
+const narrow = matchMedia('(max-width: 900px)');
+const syncInert = () => { $app.inert = !$panel.hidden && narrow.matches; };
+narrow.addEventListener('change', syncInert);
+// Replace a pane's content; when it shows the same thing as before (key), keep its scroll (and that of its board
+// columns) and which of its <details> were open (by order; ⋯ menus excluded, render() waits for those).
 function swap(el, key, kids) {
   const boxes = () => [el, ...el.querySelectorAll('.cols, .col')];
-  const kept = el.dataset.k === key ? boxes().map((b) => [b.scrollTop, b.scrollLeft]) : [];
+  const folds = () => [...el.querySelectorAll('details:not(.menu)')];
+  const same = el.dataset.k === key;
+  const kept = same ? boxes().map((b) => [b.scrollTop, b.scrollLeft]) : [];
+  const open = same ? folds().map((f) => f.open) : [];
   el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
   el.dataset.k = key;
+  folds().forEach((f, i) => { if (open[i]) f.open = true; });
   boxes().forEach((b, i) => { if (kept[i]) [b.scrollTop, b.scrollLeft] = kept[i]; });
 }
 
@@ -127,13 +142,13 @@ async function renderSide(r, d) {
   const open = (id) => Object.entries(derived.get(id)?.counts ?? {}).reduce((n, [s, c]) => n + (s === 'done' ? 0 : c), 0);
   const here = (on) => (on ? 'page' : null);
   return [
-    h('a.brand', { href: '#/' }, h('span.logo', { 'aria-hidden': 'true' }, 'k'), 'kotar'),
-    r.p ? h('button.primary.wide', { onclick: () => newTask(r.p) }, '+ New task') : null,
+    h('a.brand', { href: '#/', id: 'nav-home' }, h('span.logo', { 'aria-hidden': 'true' }, 'k'), 'kotar'),
+    r.p ? h('button.primary.wide', { id: 'new-task', onclick: () => newTask(r.p) }, '+ New task') : null,
     h('div.side-h', { id: 'side-projects' }, 'Projects'),
-    h('nav', { 'aria-labelledby': 'side-projects' }, projectList.map((p) => h('a', { href: `#/${p.id}/board`, 'aria-current': here(p.id === r.p) },
+    h('nav', { 'aria-labelledby': 'side-projects' }, projectList.map((p) => h('a', { href: `#/${p.id}/board`, id: `proj-${p.id}`, 'aria-current': here(p.id === r.p) },
       p.id, h('span.pill', { title: 'open tasks' }, open(p.id))))),
     r.p ? [h('div.side-h', { id: 'side-views' }, r.p),
-      h('nav.views', { 'aria-labelledby': 'side-views' }, VIEW_NAMES.map((v) => h('a', { href: `#/${r.p}/${v}`, 'aria-current': here(v === lastView) },
+      h('nav.views', { 'aria-labelledby': 'side-views' }, VIEW_NAMES.map((v) => h('a', { href: `#/${r.p}/${v}`, id: `nav-${v}`, 'aria-current': here(v === lastView) },
         v, v === 'inbox' && inboxCount(r.p) ? h('span.pill.hot', { title: 'wait on you' }, inboxCount(r.p)) : null)))] : null,
     h('div.side-foot', {}, $status, r.p ? [leaseLine(d), checkpointLine(d)] : null),
   ];
@@ -170,8 +185,8 @@ async function projects() {
 function taskCard(p, t, d) {
   const ok = d?.startable.includes(t.key);
   const why = d?.waiting.find((w) => w.key === t.key)?.why;
-  // A menu item closes its menu first, so the render it held back runs (see render()).
-  const act = (label, fn, primary) => h(`button${primary ? '.primary' : ''}`, { onclick: (e) => { e.stopPropagation(); e.currentTarget.closest('details')?.removeAttribute('open'); fn().catch(() => {}); } }, label);
+  // An action closes every open menu first (stopPropagation skips the outside-click close), so held renders run.
+  const act = (label, fn, primary) => h(`button${primary ? '.primary' : ''}`, { onclick: (e) => { e.stopPropagation(); document.querySelectorAll('details.menu[open]').forEach((m) => m.removeAttribute('open')); fn().catch(() => {}); } }, label);
   const tr = (to) => () => cmd('transition', { project: p, key: t.key, to, ver: t.ver });
   // One visible action (Start or Plan); the rest sit in the ⋯ menu.
   const main = ['new', 'queued'].includes(t.status) && ok ? act('Start', () => cmd('intent', { project: p, op: 'start', task: t.key }), true)
@@ -184,7 +199,8 @@ function taskCard(p, t, d) {
     h('a.open', { href: `#/${p}/task/${t.key}`, id: `card-${t.key}` }, h('span.key', {}, t.key), h('span.title', {}, t.title)),
     h('div.row', {}, h(`span.badge.${t.priority}`, {}, t.priority), t.area ? h('span.badge', {}, t.area) : null, t.risk ? h('span.badge', {}, `risk ${t.risk}`) : null, t.size ? h('span.badge', {}, t.size) : null),
     ['new', 'queued'].includes(t.status) ? h('div.why.muted', {}, ok ? h('span.ok', {}, 'can start') : why) : null,
-    main || more.length ? h('div.row.acts', {}, main, h('span.grow'), more.length ? h('details.menu', { ontoggle: (e) => e.target.open || rerender() },
+    main || more.length ? h('div.row.acts', {}, main, h('span.grow'), more.length ? h('details.menu', { ontoggle: (e) => e.target.open || rerender(),
+        onfocusout: (e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && e.currentTarget.removeAttribute('open') },
       h('summary', { id: `more-${t.key}`, 'aria-label': `More actions for ${t.key}`, title: 'More actions' }, '⋯'), h('div.menu-list', {}, more)) : null) : null);
 }
 
@@ -289,9 +305,9 @@ const VIEWS = {
         weeks.length ? chart('Done per week', 'notes whose last mark is done, by UTC week (from Monday)', columns(weeks.map((w) => ({ label: w.week.slice(5), v: w.done, tip: `week of ${w.week}: ${w.done} done` }))),
           ['Week', 'Done'], weeks.map((w) => [w.week, w.done])) : null) : h('p.muted', {}, 'No time marks yet.'),
       h('h2', {}, `Open now ${open.length}`),
-      open.length ? h('table', {}, h('tr', {}, ['Note', 'Phase', 'In it', 'Test so far'].map((x) => h('th', {}, x))),
+      open.length ? h('table', {}, h('tr', {}, ['Note', 'Phase', 'In it', 'Test so far'].map((x) => h('th', { scope: 'col' }, x))),
         open.map((o) => h('tr', {}, h('td', {}, link(o.id)), h('td', {}, h(`span.sw.${ph(o.phase)}`), ' ', o.phase), h('td', {}, fmt(o.s)), h('td', {}, fmt(o.test))))) : h('p.muted', {}, 'No open notes.'),
-      h('details.text', {}, h('summary', {}, 'Report text'), h('pre', {}, t.now), h('pre', {}, t.report.replace(/```mermaid[\s\S]*?```/, ''))));
+      h('details.text', {}, h('summary', { id: 'report-text' }, 'Report text'), h('pre', {}, t.now), h('pre', {}, t.report.replace(/```mermaid[\s\S]*?```/, ''))));
   },
 
   graph: (p) => graphView(p),
@@ -443,7 +459,7 @@ function chart(title, caption, svg, head, rows, legendEl = null) {
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', `${title}: ${caption}`);
   return h('figure.chart.card', {}, h('figcaption', {}, h('strong', {}, title), h('span.muted', {}, caption)), legendEl, svg,
-    h('details', {}, h('summary', {}, 'Table'), h('table', {}, h('tr', {}, head.map((x) => h('th', {}, x))), rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))));
+    h('details', {}, h('summary', { id: `tbl-${title.toLowerCase().replace(/\W+/g, '-')}` }, 'Table'), h('table', {}, h('tr', {}, head.map((x) => h('th', { scope: 'col' }, x))), rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))));
 }
 const legend = (items) => h('ul.legend', {}, items.map(([name, cls]) => h('li', {}, h(`span.sw.${cls}`), name)));
 // Horizontal bars, one row per item; an item's parts stack left to right. The value label sits after the bar.

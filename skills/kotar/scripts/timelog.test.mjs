@@ -37,6 +37,7 @@ assert.deepEqual(sum.open, [{ id: 'ENH-002', phase: 'plan', s: 30, test: 0 }]);
 assert.equal(sum.open.map((o) => `${o.id} ${o.phase} ${o.s} test ${o.test}`).join('\n'), now(marks, Date.parse(t(130))));
 const late = { at: new Date(Date.UTC(2026, 11, 15)).toISOString(), id: 'BUG-003', phase: 'done' };
 assert.deepEqual(summary([...marks, late], Date.parse(t(130))).weeks.map((w) => w.done), [1, 0, 0, 1]); // empty weeks between count 0
+assert.deepEqual(summary([...marks, { at: 'not a time', id: 'BUG-004', phase: 'done' }], Date.parse(t(130))).weeks, sum.weeks); // skipped, no throw
 log(file, 'ENH-002', 'test', t(110));
 const all = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(now(all, Date.parse(t(500))), 'ENH-002 test 390 test 390'); // BUG-001 is done: not listed

@@ -95,7 +95,11 @@ export function summary(marks, at = Date.now()) {
   const sp = spans(marks, at);
   const { phases, notes } = tables(sp);
   const count = {};
-  for (const m of Object.values(lastMarks(marks))) if (m.phase === 'done') { const w = monday(Date.parse(m.at)); count[w] = (count[w] ?? 0) + 1; }
+  for (const m of Object.values(lastMarks(marks))) {
+    if (m.phase !== 'done' || Number.isNaN(Date.parse(m.at))) continue; // a broken time must not sink the whole report
+    const w = monday(Date.parse(m.at));
+    count[w] = (count[w] ?? 0) + 1;
+  }
   const keys = Object.keys(count).sort(), weeks = [];
   for (let w = keys[0]; w && w <= keys.at(-1); w = monday(Date.parse(w) + 7 * 864e5)) weeks.push({ week: w, done: count[w] ?? 0 });
   return { phases, notes, open: openNotes(marks, sp), weeks };
