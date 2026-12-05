@@ -106,8 +106,8 @@ are read and written changes:
   and tests of its files) works once the code graph is imported (`app/store/import_graph.mjs`, re-run after
   `/kotar:index`). Step 5's checkpoint: `checkpoint_due`; what a merge runs by risk: `merge_plan`.
 - **The dashboard and the wake:** `kotar serve` (`app/serve/server.mjs`, http://localhost:4747) shows the board live
-  and takes the user's start, hold, queue, approve and answer clicks. While it runs, kotar's hook in this (main
-  checkout) session holds the board's lease and wakes it with one `kotar: N events ...` message per batch: read
+  and takes the user's start, hold, queue, approve and answer clicks. A new main-checkout session becomes the active kotar session by itself when no other one is live (kotar's hook
+  tells it so once); while it runs, that session holds the board's lease and wakes it with one `kotar: N events ...` message per batch: read
   `intents_pull` and `inbox`, act, and stop. If the hook says another session manages the board, change nothing
   and tell the user once. **Sync:** `Sync: manual | hourly | off` in the app's settings; `app/sync.mjs <project>
   --push` shares the board through `refs/kotar/state` only (never main or a worktree).

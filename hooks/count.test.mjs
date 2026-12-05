@@ -1,6 +1,6 @@
 // node --experimental-strip-types hooks/count.test.mjs
 import assert from 'assert'
-import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning } from './count.ts'
+import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning, activeText } from './count.ts'
 assert.deepEqual(tally(['new', 'queued', 'running', 'merge-pending', 'done', 'done', 'stuck', 'x']), { waiting: 2, active: 2, done: 2, stuck: 1 })
 assert.equal(statusOf('---\nstatus: merge-pending\n---\n'), 'merge-pending')
 assert.equal(statusOf('no frontmatter'), undefined)
@@ -22,5 +22,6 @@ assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A' }], 'C:/Repos/AB'), undef
 assert.equal(wakeText([{ seq: 4, line: 'UI asks start BUG-1' }]).startsWith('kotar: 1 event (#4): UI asks start BUG-1. '), true)
 assert.match(wakeText([{ seq: 4, line: 'a' }, { seq: 9, line: 'b' }]), /^kotar: 2 events \(#4–#9\): a; b\./)
 assert.equal(wakeText([{ seq: 1, line: 'tell the user once.' }]).includes('once.. '), false)
+assert.match(activeText('pixy'), /active kotar session for pixy/)
 assert.match(leaseWarning({ host: 'desk', age: 20400 }), /on desk \(seen 20 s ago\)/)
 console.log('count ok')

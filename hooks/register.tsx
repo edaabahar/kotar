@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type { Counts } from '../types'
 import {
   boardDir, isWorktree, LEASE_EVERY_MS, leaseWarning, PLAN_TOOL, planReminder, projectFor, statusOf, tally, usesDb,
-  WAKE_DEBOUNCE_MS, wakeText, withLocalMain,
+  WAKE_DEBOUNCE_MS, wakeText, withLocalMain, activeText,
 } from './count'
 
 const BOARD_TOOL = 'mcp__plugin_kotar_board__'
@@ -28,6 +28,7 @@ let held: { seq: number; line: string }[] = []
 let flushAt = 0
 let isOrchestrator = false // set by this session's first board MCP call in the main checkout: the kotar session
 let warning: string | undefined // another session holds the board's lease
+let activeNote: string | undefined // told to the model once, with the next prompt
 
 const api = async ($: any, b: Bridge, path: string, body?: unknown): Promise<any> => {
   const r = await $.http.fetch(`${b.base}${path}`, body === undefined
@@ -36,10 +37,17 @@ const api = async ($: any, b: Bridge, path: string, body?: unknown): Promise<any
   return r.ok ? JSON.parse(r.text) : null
 }
 
-async function connect($: any): Promise<Bridge | null> {
+// The main checkout of a `Store: db` board, or undefined.
+async function dbMain($: any): Promise<string | undefined> {
   const cwd: string = await $.session.cwd()
-  if (isWorktree(cwd) || !(await $.fs.exists(`${cwd}/.claude/kotar.md`))) return null
-  if (!usesDb(await $.fs.read(`${cwd}/.claude/kotar.md`))) return null
+  if (isWorktree(cwd) || !(await $.fs.exists(`${cwd}/.claude/kotar.md`))) return undefined
+  return usesDb(await $.fs.read(`${cwd}/.claude/kotar.md`)) ? cwd : undefined
+}
+
+// Null when this is no db board or the daemon does not know the project; rejects when the daemon is not reachable.
+async function connect($: any): Promise<Bridge | null> {
+  const cwd = await dbMain($)
+  if (!cwd) return null
   const base = ((await $.env.get('KOTAR_SERVER')) || 'http://127.0.0.1:4747').replace(/\/+$/, '')
   const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
   let token = (await $.env.get('KOTAR_TOKEN')) || ''
@@ -47,6 +55,30 @@ async function connect($: any): Promise<Bridge | null> {
   const b0 = { base, auth: token ? { authorization: `Bearer ${token}` } : {}, project: '', session: await $.session.id() }
   const project = projectFor((await api($, b0, '/api/projects')) ?? [], cwd)
   return project ? { ...b0, project } : null
+}
+
+// shortcut: $.process is CLI only; in the desktop app `kotar serve` is started by hand (or by a CLI session).
+async function startDaemon($: any): Promise<void> {
+  const child = $.process.spawn({ argv: ['node', '--experimental-sqlite', '--no-warnings', `${$.plugin.root}/app/serve/server.mjs`] })
+  void (async () => { try { for await (const _ of child) { /* the daemon lives as long as this session */ } } catch {} })()
+  await $.clock.sleep(1500)
+}
+
+// A new main-checkout session of a `Store: db` board becomes the kotar session when no live session holds the lease;
+// the daemon is started first when it is not running.
+async function claim($: any): Promise<void> {
+  if (!(await dbMain($))) return
+  try {
+    bridge = await connect($)
+  } catch {
+    await startDaemon($).catch(() => {})
+    bridge = await connect($).catch(() => null)
+  }
+  if (!bridge) return
+  const r = await api($, bridge, '/api/lease', { project: bridge.project, session: bridge.session }).catch(() => null)
+  if (!r?.ok) return // another kotar session is active: this one stays a normal session
+  isOrchestrator = true
+  activeNote = activeText(bridge.project)
 }
 
 // Renews the lease while this is the kotar session; a lease held elsewhere becomes `warning` (no wake for it).
@@ -122,13 +154,21 @@ async function refresh($: any): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    bridge ??= await connect($).catch(() => null)
+    await claim($).catch(() => {})
     await refresh($)
     $.clock.every(15000, () => refresh($))
     $.clock.every(LEASE_EVERY_MS, () => lease($))
     $.clock.every(1000, () => { void poll($); void flush($) })
     return next(e)
   })
+
+  // The session learns once that it is the active kotar session.
+  on('prompt.submit', async ($, e, next) => {
+    if (activeNote === undefined) return next(e)
+    const note = activeNote
+    activeNote = undefined
+    return next({ ...e, context: [...(e.context ?? []), note] })
+  }).catch(($, e, next) => next(e))
 
   // Wakes wait for the turn to end: one summary after it, not interruptions inside it.
   on('turn.start', async ($, e, next) => {
