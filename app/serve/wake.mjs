@@ -19,6 +19,7 @@ export function line(e) {
   const key = keyOf(e.node);
   if (e.op === 'alert') return e.patch.text;
   if (e.op === 'session.heartbeat') return `${key || e.patch.session} session ${e.patch.state}${e.patch.note ? `: ${e.patch.note}` : ''}`;
+  if (e.op === 'node.put' && kindOf(e.node) === 'intent' && e.patch.op === 'report') return `UI reports (${key}): "${String(e.patch.args?.text ?? '').replace(/\s+/g, ' ').slice(0, 300)}"`;
   if (e.op === 'node.put' && kindOf(e.node) === 'intent') return `UI asks ${e.patch.op}${e.patch.task ? ` ${e.patch.task}` : ''} (${key})`;
   if (kindOf(e.node) === 'question') return `${key} answered: ${e.patch.answer}`;
   if (e.patch.status) return `${key} → ${e.patch.status} (${e.actor})`;

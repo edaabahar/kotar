@@ -223,15 +223,33 @@ const VIEWS = {
   },
 };
 
+// A popup with one text box and a button per choice (the first is the default, Ctrl+Enter). Resolves
+// { text, choice }, or text '' when closed with Esc or Cancel.
+function ask(title, placeholder, choices = [['send', 'Send']]) {
+  return new Promise((resolve) => {
+    const text = h('textarea', { placeholder, 'aria-label': title, rows: 6 });
+    const dlg = h('dialog.ask', {}, h('form', { method: 'dialog' },
+      h('h2', {}, title), text,
+      h('div.row', {}, choices.map(([v, label], i) => h(i ? 'button' : 'button.primary', { value: v }, label)),
+        h('button', { value: '' }, 'Cancel'), h('span.muted', {}, `Ctrl+Enter: ${choices[0][1]}`))));
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) dlg.close(choices[0][0]); });
+    dlg.addEventListener('close', () => { dlg.remove(); const choice = dlg.returnValue; resolve({ text: choice ? text.value.trim() : '', choice }); });
+    document.body.append(dlg);
+    dlg.showModal();
+    text.focus();
+  });
+}
+// The user describes it in their own words; the kotar session sorts it (bug, enhancement, experiment), titles it and
+// records it. Enqueue: the session also plans, approves and queues it; Create: it stays new for the user to look at.
 async function newTask(p) {
-  const title = prompt('Title');
-  if (!title) return;
-  const kind = (prompt('Kind: bug, enh or exp', 'bug') || 'bug').trim();
-  const r = await cmd('create', { project: p, kind, title, sections: {} });
-  location.hash = `#/${p}/task/${r.key}`;
+  const { text, choice } = await ask('New task', 'What is wrong or what should change? One item or several, in your own words.',
+    [['queue', 'Enqueue'], ['create', 'Create']]);
+  if (!text) return;
+  await cmd('intent', { project: p, op: 'report', args: { text, queue: choice === 'queue' } });
+  toast(`Sent to the kotar session: it sorts it and ${choice === 'queue' ? 'queues it' : 'adds it as new'}`);
 }
 async function change(p, key) {
-  const what = prompt('What should change in the plan?');
+  const { text: what } = await ask(`Change the plan of ${key}`, 'What should change in the plan?');
   if (!what) return;
   const t = await get(`/api/p/${p}/task/${key}`);
   await cmd('update', { project: p, key, ver: t.ver, patch: { sections: { Guidance: `${t.props.sections?.Guidance ?? ''}\nPlan change (UI): ${what}`.trim() } } });

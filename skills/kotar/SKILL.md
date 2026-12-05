@@ -100,7 +100,10 @@ are read and written changes:
   from either place is recorded with `question_answer` and acted on. `inbox` lists what waits on the user.
 - **App requests:** at step 1 and on each watch, `intents_pull`; carry each out (start, hold, queue, answer,
   checkpoint, push) through the steps of this file and close it with `intent_ack` (`done: false` with a note when a
-  rule refuses it).
+  rule refuses it). `report` carries the user's own words (`args.text`) from the dashboard's New task popup: treat it
+  as `/kotar <text>`, sort and title each item yourself and record it with `task_create`; ask only what the text
+  leaves open. With `args.queue: true` also plan it, `plan_approve` (`auto: true`) and move it to `queued`; without
+  it, leave it `new`.
 - **Time, principles, review, lessons:** `time_mark`, `time_now`, `time_show`, `time_report` replace `timelog.mjs`;
   `principles` replaces `principles.mjs`; `review_facts` replaces `review.mjs`; `lessons` (a brief's lessons, users
   and tests of its files) works once the code graph is imported (`app/store/import_graph.mjs`, re-run after

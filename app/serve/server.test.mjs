@@ -68,6 +68,11 @@ assert.equal(woke.events.length, 1);
 assert.match(woke.events[0].line, /UI asks start BUG-001/);
 assert.equal((await get(`/api/wait?project=p&since=${woke.seq}&timeout=50`)).events.length, 0);
 
+// the New task popup: the user's words ride in the wake line
+const reported = get(`/api/wait?project=p&since=${woke.seq}&timeout=5000`);
+ws.send(JSON.stringify({ type: 'cmd', id: 4, op: 'intent', args: { project: 'p', op: 'report', args: { text: 'Price\n  rounds up', queue: true } } }));
+assert.match((await reported).events[0].line, /^UI reports \(I-\d+\): "Price rounds up"$/);
+
 // a newly startable task became an alert event (it wakes too)
 assert.ok(store.eventsOf('p', 'alert').some((e) => e.patch.text === 'BUG-001 can start'));
 assert.match(summary(store.eventsSince(since, 100).filter(wakes)), /^kotar: \d+ events? \(#\d+/);
