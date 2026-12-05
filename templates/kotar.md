@@ -7,7 +7,7 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 - Obsidian vault root: `vault/`
 - List script: yes  <!-- yes: the open/done lists and Board.canvas are rebuilt whenever notes change -->
 - Commit: `git add <board folder> && git commit -m "Board: <what changed>" -- <board folder>`
-- Push: ask  <!-- ask: asked once at the first merge, then saved here as yes (push main after every merge) or no -->
+- Push: ask  <!-- ask: asked once at the first passing checkpoint, then saved here as yes (push main after every passing checkpoint) or no -->
 
 ## Brief
 <!-- Items added to every side session's brief -->
@@ -16,10 +16,11 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 - Update any `docs/*` the change makes stale.
 
 ## Merge
-<!-- Checks to run on main after a merge; if one fails the merge is undone -->
+<!-- The full suite: run on main at a checkpoint over the merges since the last one (before a push);
+     a failing merge is reverted and goes back to its note -->
 - `<test command>`
-<!-- Light: `<fast check>` : run instead of the suite when every change in the batch is risk: low
-     (text, an asset swapped in place, docs, a data value no code branches on). Without it, only their own tests run. -->
+<!-- Light: `<fast check>` : run right after each merge (a build, lint or parse check). Without it, a merge runs
+     only its note's own tests. -->
 
 ## Checks
 <!-- Optional micro checks on the changed files and the files that use them (code graph, one level). Mode: block

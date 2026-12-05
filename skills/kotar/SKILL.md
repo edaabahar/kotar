@@ -14,11 +14,11 @@ Everything project-specific lives in the project's `.claude/kotar.md`. Read it b
 Its sections fill in the gaps marked *(config)* below:
 
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
-  `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each merge.
+  `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each suite checkpoint (step 5).
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
-- **Merge**: checks to run on main once per merge batch (step 5), and what to do when they fail. An optional
-  `Light:` line names the fast checks (a build, lint or parse check) that replace them when every change in the batch
-  is `risk: low`; without one, a low batch runs only its notes' *Run* lines.
+- **Merge**: the full suite, run on main at a checkpoint over the merges collected since the last one (step 5),
+  and what to do when it fails. An optional `Light:` line names fast checks (a build, lint or parse check) run right
+  after each merge; without one, a merge runs only its note's *Run* lines on main.
 - **Known stalls**: known stalls (sign → fix), used by step 0b.
 - **Enhancement checks**: the five checks and their reference files, plus extra warning-only checks.
 - **Code graph** (optional): `Languages` turns on kotar's built-in graph (the `code-graph` MCP tools; per-file notes
@@ -100,8 +100,8 @@ a principle, lesson, rule or **Checks** row to add, change or retire, a sorting 
 Argument: free text with one or more items. Empty argument means skip step 2.
 Invoking `/kotar` is the user's standing approval to start side sessions for these items, to merge their
 branches into local `main` and to commit the board. Pushing follows `Push` in **Board** *(config)*: `yes` pushes main
-after each merge (step 5), `no` never pushes, and `ask` (or no line) asks the user once, the first time a merge
-lands: "Push main to origin after every merge from now on?" with "Yes, always" and "No, never". Write the answer into
+after each suite checkpoint that passes (step 5), `no` never pushes, and `ask` (or no line) asks the user once, the
+first time a checkpoint passes: "Push main to origin after every passing checkpoint from now on?" with "Yes, always" and "No, never". Write the answer into
 `.claude/kotar.md` as `Push: yes` or `Push: no`, commit it with the board, and never ask again; the user changes it
 there. Side sessions never push.
 
@@ -170,7 +170,7 @@ General stalls (any project):
 | Sign | Cause | Fix to send |
 |---|---|---|
 | rebase conflicts at merge | worktree cut from stale `origin/main` | the brief's first step (`git reset --hard refs/heads/main`); a worktree with work already: rebase on `refs/heads/main` |
-| session waits on its own long test run (background chunks, reruns, timeouts) | the test scope grew past the plan's *Budget* | kill its test processes, commit what passes, report what was not run; merge runs the rest on main |
+| session waits on its own long test run (background chunks, reruns, timeouts) | the test scope grew past the plan's *Budget* | kill its test processes, commit what passes, report what was not run; the suite checkpoint runs the rest on main |
 | one test fails in a full run, passes alone | a known order-dependent or timing flake | rerun it alone; when it passes, report it as the flake instead of debugging it |
 | session idle, last message a question | it waits on an answer or a permission | answer a factual question with `SendMessage`; a product question goes to **Guidance** and the user |
 | session waits for a tool, device, port or server to be free | another session holds a machine resource | add it to both notes' `needs` (and to **Resources** *(config)* if new); the note with the older `waiting` (else the earlier `started`) keeps it, tell the other session to commit and stop, and set that note `queued` |
@@ -183,7 +183,7 @@ General stalls (any project):
   - session still running: leave it.
   - session idle with commits reporting finished work: go to step 5 for it (an experiment: step 5a).
   - session idle, nothing to show, or gone: read its last report if there is one; set `stuck` with the reason, or re-dispatch if the cause is clearly transient.
-- Finish `merge-pending` notes (step 5): review the ones not yet reviewed, and land the batch when it is due.
+- Finish `merge-pending` notes (step 5), and run the suite checkpoint (step 5) when it is due.
 - **Clean up** finished worktrees with `node <this skill's directory>/../cleanup/scripts/worktrees.mjs` from the main
   checkout (`list`, then `remove <paths...>`; the rules are in `/kotar:cleanup`): a worktree whose note is `done` goes
   (`--unmerged --wip`: its branch and any leftover change are kept as commits), and so does one whose branch is merged
@@ -404,7 +404,7 @@ Mark the start: `node <this skill's directory>/scripts/timelog.mjs` log <ID> pla
      - *Run*: the existing tests that cover the change, with the command for each, narrowest first. Find them from
        the graph CLI `impact <file>` (its `tests` line), the area note's `## Tests`, and test files named after the
        changed ones. Add the scope and why: these tests only (one place) or the area's suite (shared code in the area).
-       Never a full or folder-wide run in a session: **Merge** *(config)* runs that once, on main; say "Merge runs the rest";
+       Never a full or folder-wide run in a session: the suite checkpoint runs **Merge** *(config)* once, on main; say "the checkpoint runs the rest";
      - *New*: each test to write, with its file path and the one thing it asserts (a bug: a test that reproduces the
        symptom and fails before the fix; an enhancement: the new logic and its edge cases; an experiment: the
        **Measure**, when a test can take it). Or `none: <why>` (visual only, config, docs, no logic a test can reach);
@@ -539,7 +539,7 @@ The brief must stand alone:
   on `refs/heads/main` is reported as pre-existing, with the output;
 - **test budget**: the *Budget* in **Tests** is a hard limit for all test runs together. Run tests in the foreground
   with a timeout of the budget left, never in the background to wait on. Run only the *Run* lines and the new tests:
-  no folder-wide or full runs, no merge rehearsal (the merge runs those once, on main). A failing test is rerun alone,
+  no folder-wide or full runs, no merge rehearsal (the suite checkpoint runs those once, on main). A failing test is rerun alone,
   once; a timeout is not rerun bigger or in pieces. When the budget is spent, stop testing: commit what passes and
   report what was not run. Merge catches the rest; an hour of waiting on tests is never worth it;
 - bug: find the root cause in this repo's code;
@@ -582,21 +582,18 @@ the answer is written; the worktree is then cleaned up in step 1 and its branch 
 
 Re-read **Guidance** first: a new instruction there goes back to the session instead of merging.
 
-**Merge in batches.** The **Merge** *(config)* checks are the expensive part, and a session already ran its own
-tests, so they run once per batch on main, not once per branch. Review each branch as it reports (step 1 below) and
-keep it `merge-pending` with `Review: passed` in **Result**; land the batch (steps 2-3) when one of these holds:
-- nothing else is `running` that could join (no bug or enhancement session still working);
-- a `new` or `queued` note waits on a batch member (`blockedBy`, the same `area` or files): it needs it on main;
-- the oldest reviewed branch has waited 30 minutes, or the batch holds 4 branches;
-- a member must land alone: it is `risk: high`, **Hard** was used for it, or it had `retries` (then land it first,
-  alone, and batch the rest after).
-Branches in one batch are compatible by construction (step 3 never runs two in the same area or files at once).
+**Merge now, test together.** A reviewed branch is merged into local main right away, one at a time, with only
+fast checks: the session already ran its own tests, and nobody waits ten minutes for a one-line merge. The full
+**Merge** suite runs later, once, over every merge collected since the last checkpoint (below). The ref
+`refs/kotar/verified` marks the last main commit the suite passed (create it at the current main the first time);
+`git log --merges --oneline refs/kotar/verified..main` lists the merges still waiting for the suite.
 
-**Risk decides the suite.** The full **Merge** suite is for changes that can break something beyond themselves. A
-batch whose members are all `risk: low` (confirmed by the review: the diff touches only the planned files and holds
-no logic, rename or new reference; if not, the note becomes `normal`) runs only the `Light:` checks of **Merge**, or
-without them the members' *Run* lines on main. A `low` branch also lands as soon as it is reviewed, without waiting
-for a batch. One `normal` member makes the whole batch run the full suite; a `high` member lands alone with it.
+**Risk decides what runs when.**
+- `low` (confirmed by the review: the diff touches only the planned files and holds no logic, rename or new
+  reference; if not, the note becomes `normal`): merged with the fast checks; the suite never has to run for it.
+- `normal`: merged with the fast checks; covered by the next checkpoint.
+- `high`: run a checkpoint first if merges are waiting (so failures do not mix), then merge it alone and run the full
+  suite right away; it is a checkpoint of its own.
 
 1. Set `merge-pending` and mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> review. Run `node <this skill's directory>/scripts/review.mjs "<note>" <branch>` from the main checkout
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
@@ -612,16 +609,13 @@ for a batch. One `normal` member makes the whole batch run the full suite; a `hi
    failed check goes back to the session like a failed test. Check the diff against the area's **Principles**
    yourself too (not only the report's lines): a broken law goes back like a failed test; a theory the result
    deviates from without the reason the plan or report gives is a **Warning**.
-2. Mark `log <ID> merge` for each member. Keep `git rev-parse HEAD` as the batch base, then on main, one branch after
-   the other: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
-3. Run every check in **Merge** *(config)* once, on the whole batch (an all-`low` batch: the light checks, above). If one fails: find the member it belongs to (the
-   failing test or file is in its diff), `git reset --hard <batch base>` (only your own merges, which you just made),
-   re-merge the other members and run the checks again; the failing member gets 1 more `retries` and the failure goes
-   back to its session. When the failure belongs to no single member, land them one at a time instead, checks after
-   each, to find it.
-4. For each member of the batch (each note of a group): set `status: done` and write **Result**: root cause or what changed, merge commit, the five checks' result
+2. Mark `log <ID> merge`. On main: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
+3. Run the fast checks: the `Light:` line of **Merge** *(config)*, else the note's *Run* lines, on main (a `high`
+   note: the full suite, as above). If one fails, add 1 to the note's `retries`, `git reset --hard ORIG_HEAD` (only
+   your own merge, which you just made) and send the failure back to the session.
+4. For the note (each note of a group): set `status: done` and write **Result**: root cause or what changed, merge commit, the five checks' result
    (enhancement), what the user should check. Fill **Tests** `Results:`: each test line passed / failed / not run, with
-   counts, and the merge checks' result. Add every new test file to the area note's `## Tests` (one line each:
+   counts, the fast checks' result, and `suite: next checkpoint` (a `low` note: `suite: not needed`). Add every new test file to the area note's `## Tests` (one line each:
    `` `path` — what it covers (ID) ``; a file already listed gets the ID added), so later plans find it. Then add a
    **Review** (below). Mark `log <ID> done`, write the output of `timelog.mjs show <ID>` into **Time**, and rebuild the
    report: `timelog.mjs report "<board folder>"` (it writes `Time Report.md`: where the time goes per phase, per
@@ -631,9 +625,25 @@ for a batch. One `normal` member makes the whole batch run the full suite; a `hi
    (the board's language, max 240 chars). Not a changelog: skip it when the fix explains itself. Commit the board and
    the notes folder.
    **Clean up** its worktree and branch now, as in step 1 (the note is `done`; a group's when all its notes are).
-   **Push**, when `Push: yes`: `git push origin main` once after the batch's board commit. Never force: a rejected push (origin
-   has commits main lacks) stops pushing for this run; ask the user once how to bring them in, and change nothing.
 5. Go back to step 3 and start anything this unblocked.
+
+### Checkpoint (the full suite, before a push)
+
+Run it on main when merges are waiting (`refs/kotar/verified..main` holds a `normal` merge) and one of these holds:
+nothing is `running` or `merge-pending` (the board is idle); 6 `normal` merges are waiting; a `high` note is about to
+merge; the user asks to push or test. Never while a merge is half done.
+
+1. Mark the time; run every check in **Merge** *(config)* once on main.
+2. **Pass:** `git update-ref refs/kotar/verified HEAD`; in each covered note set **Tests** `suite: passed (<commit>)`.
+   **Push**, when `Push: yes`: `git push origin main` after the board commit. Never force: a rejected push (origin has
+   commits main lacks) stops pushing for this run; ask the user once how to bring them in, and change nothing.
+3. **Fail:** find the merge it belongs to among the waiting ones (the failing test or file is in its diff:
+   `git diff <merge>^1 <merge> --stat`). Undo only that one with `git revert -m 1 <merge>` (a new commit: later work
+   stays), run the failing checks again, and repeat if another merge is to blame. When no single merge is to blame,
+   revert the waiting merges newest first, checks after each, until it passes. A reverted note goes back to `queued`
+   with 1 more `retries` and the failure, its output and the revert commit in **Guidance**; its next session starts
+   by reverting the revert (`git revert <revert commit>`) and fixes from there. Nothing is pushed until a checkpoint
+   passes.
 
 A note you cannot move forward gets `stuck` with the reason in **Result**.
 
@@ -684,7 +694,7 @@ notable points), what started, what is queued and on what, what merged, what the
 listed here: they are asked right after the report (**Decisions are asked** above).
 Put the extra-check warnings (rule gap and the config's extras) and the **Review** warnings and suggestions of what
 just merged in a separate **Warnings** part, so they are not missed. Name the sessions and worktrees step 5 cleaned up, and any it had to leave.
-List the plans waiting for the user's approval (auto mode off). For what merged, one line of where its time went
+List the plans waiting for the user's approval (auto mode off). Say how many merges wait for the suite checkpoint, or the checkpoint's result (passed and pushed, or what was reverted). For what merged, one line of where its time went
 (the largest phases from **Time**), and point to `Time Report.md` when the user asks how long things take.
 
 Skipped, timed-out and let-through checks are logged in `<git common dir>/kotar/audit.jsonl`. Do not read it for a
