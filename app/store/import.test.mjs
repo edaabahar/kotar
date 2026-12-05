@@ -34,6 +34,11 @@ assert.equal(s.getNode('p:task:BUG-001').props.approved, 'imported'); // a plan 
 assert.equal(s.getNode('p:task:BUG-002').props.approved, undefined);
 assert.equal(s.eventsOf('p', 'time.mark').length, 3);
 
+// a re-import keeps what the code graph wrote on a file node
+s.patchNode('p:file:ui/a.gd', { class: 'A' });
+importVault(s, { root, project: 'p' });
+assert.equal(s.getNode('p:file:ui/a.gd').props.class, 'A');
+
 // re-import of an unchanged vault writes no events; a changed note writes one patch
 const n = s.eventsSince(0, 1e9).length;
 importVault(s, { root, project: 'p' });

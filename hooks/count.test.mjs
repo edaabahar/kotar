@@ -21,5 +21,6 @@ assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A/' }, { id: 'b', root: null
 assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A' }], 'C:/Repos/AB'), undefined)
 assert.equal(wakeText([{ seq: 4, line: 'UI asks start BUG-1' }]).startsWith('kotar: 1 event (#4): UI asks start BUG-1. '), true)
 assert.match(wakeText([{ seq: 4, line: 'a' }, { seq: 9, line: 'b' }]), /^kotar: 2 events \(#4–#9\): a; b\./)
+assert.equal(wakeText([{ seq: 1, line: 'tell the user once.' }]).includes('once.. '), false)
 assert.match(leaseWarning({ host: 'desk', age: 20400 }), /on desk \(seen 20 s ago\)/)
 console.log('count ok')

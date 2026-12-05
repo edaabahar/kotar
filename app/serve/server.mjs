@@ -86,7 +86,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     for (const e of events) broadcast({ type: 'event', ...e });
     for (const p of touched) if (store.project(p)) derive(p);
     for (const w of [...waiters]) {
-      const hit = store.eventsSince(w.since, 500).filter((e) => e.project === w.project && wakes(e));
+      const hit = events.filter((e) => e.seq > w.since && e.project === w.project && wakes(e));
       if (hit.length) w.resolve(hit);
     }
   }
@@ -188,8 +188,10 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     if (a === 'wait') {
       // Long-poll for the orchestrator: wake-worthy events after `since`, or none at the timeout.
       const project = q('project');
-      const since = Number(q('since') ?? seen);
-      const ready = store.eventsSince(since, 500).filter((e) => e.project === project && wakes(e));
+      // No `since`: the first call of a session learns where the log is now, at once (never replays history).
+      if (q('since') === null) return { seq: seen, events: [] };
+      const since = Number(q('since'));
+      const ready = store.eventsSince(since, 5000).filter((e) => e.project === project && wakes(e));
       const events = ready.length ? ready : await new Promise((resolve) => {
         const w = { project, since, resolve };
         waiters.add(w);

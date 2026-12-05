@@ -78,7 +78,8 @@ export function importVault(store, { root, project = path.basename(root), actor 
         store.setLinks(tid, kind, list.filter((x) => known.has(x)).map((x) => id('task', x)), { actor });
       }
       for (const p of t.files) {
-        if (!files.has(p)) store.putNode({ project, kind: 'file', key: p, props: {} }, { actor });
+        // a file node may already carry the code graph's props (import_graph.mjs): create it, never reset it
+        if (!files.has(p) && !store.getNode(id('file', p))) store.putNode({ project, kind: 'file', key: p, props: {} }, { actor });
         files.add(p);
       }
       store.setLinks(tid, 'touches', t.files.map((p) => id('file', p)), { actor });

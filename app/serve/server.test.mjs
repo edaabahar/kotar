@@ -56,6 +56,8 @@ assert.match((await until((m) => m.type === 'reject' && m.id === 2)).why, /inten
 const lease = await post('/api/lease', { project: 'p', session: 'A', host: 'h1' });
 assert.deepEqual(lease, { ok: true });
 assert.equal((await post('/api/lease', { project: 'p', session: 'B', host: 'h2' })).holder.host, 'h1');
+const first = await get('/api/wait?project=p'); // no since: answers at once with where the log is
+assert.deepEqual(first, { seq: store.lastSeq(), events: [] });
 const since = store.lastSeq();
 const waiting = get(`/api/wait?project=p&since=${since}&timeout=5000`);
 b.timeMark('p', 'BUG-001', 'test'); // not a wake

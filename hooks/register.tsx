@@ -7,6 +7,8 @@ import {
   WAKE_DEBOUNCE_MS, wakeText, withLocalMain,
 } from './count'
 
+const BOARD_TOOL = 'mcp__plugin_kotar_board__'
+
 const counts = atom({ plugin: 'kotar', key: 'counts' } as const, null)
 const PANE = 'kotar'
 
@@ -19,12 +21,13 @@ let isPlaced = false // a surface draws the pane (desktop widget); where none do
 // long-poll for wake-worthy events, debounced into one prompt; held while a turn runs, delivered after it.
 type Bridge = { base: string; auth: Record<string, string>; project: string; session: string }
 let bridge: Bridge | null = null
-let since = 0
+let since: number | null = null // null until the daemon says where its log is now
 let polling = false
 let isBusy = false
 let held: { seq: number; line: string }[] = []
 let flushAt = 0
-let warned = false
+let isOrchestrator = false // set by this session's first board MCP call in the main checkout: the kotar session
+let warning: string | undefined // another session holds the board's lease
 
 const api = async ($: any, b: Bridge, path: string, body?: unknown): Promise<any> => {
   const r = await $.http.fetch(`${b.base}${path}`, body === undefined
@@ -46,35 +49,30 @@ async function connect($: any): Promise<Bridge | null> {
   return project ? { ...b0, project } : null
 }
 
+// Renews the lease while this is the kotar session; a lease held elsewhere becomes `warning` (no wake for it).
 async function lease($: any): Promise<void> {
   try {
     bridge ??= await connect($)
-    if (!bridge) return
+    if (!bridge || !isOrchestrator) return
     const r = await api($, bridge, '/api/lease', { project: bridge.project, session: bridge.session })
-    if (r && !r.ok && !warned) {
-      warned = true
-      $.ui.toast(leaseWarning(r.holder))
-      held.push({ seq: since, line: leaseWarning(r.holder) })
-      flushAt = Date.now()
-    }
-    if (r?.ok) warned = false
+    warning = r && !r.ok ? leaseWarning(r.holder) : undefined
   } catch {
     bridge = null // daemon down: try again at the next lease tick
   }
 }
 
 async function poll($: any): Promise<void> {
-  if (!bridge || polling || warned) return
+  if (!bridge || !isOrchestrator || warning || polling) return
   polling = true
   try {
-    const r = await api($, bridge, `/api/wait?project=${encodeURIComponent(bridge.project)}&since=${since}&timeout=25000`)
+    const q = since === null ? '' : `&since=${since}&timeout=25000`
+    const r = await api($, bridge, `/api/wait?project=${encodeURIComponent(bridge.project)}${q}`)
     if (r) {
-      if (since === 0) since = r.seq // first answer: start from now, not from history
-      else if (r.events.length) {
-        since = r.seq
+      if (since !== null && r.events.length) {
         held.push(...r.events)
         flushAt = Date.now() + WAKE_DEBOUNCE_MS
-      } else since = r.seq
+      }
+      since = r.seq
     }
   } catch {
     bridge = null
@@ -124,7 +122,7 @@ async function refresh($: any): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await lease($)
+    bridge ??= await connect($).catch(() => null)
     await refresh($)
     $.clock.every(15000, () => refresh($))
     $.clock.every(LEASE_EVERY_MS, () => lease($))
@@ -148,6 +146,8 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e)) // a failed guard never blocks a start
 
   // Keeps a side session's task list moving: a lagging plan gets a reminder on each further tool result.
+  // In the main checkout, the first board MCP call makes this the kotar session: it takes the lease and follows
+  // the daemon; when another session holds the lease, the board tool's result says so.
   on('tool.call', async ($, e, next) => {
     if (e.tool === PLAN_TOOL) {
       callsSinceUpdate = 0
@@ -156,6 +156,15 @@ export const register: Register = on => {
     if (isSideSession === undefined) {
       const cwd: string = await $.session.cwd()
       isSideSession = isWorktree(cwd) && (await $.fs.exists(`${cwd}/.claude/kotar.md`))
+    }
+    if (!isSideSession && e.tool.startsWith(BOARD_TOOL)) {
+      if (!isOrchestrator) {
+        bridge ??= await connect($).catch(() => null)
+        isOrchestrator = bridge !== null
+        await lease($)
+      }
+      const r = await next(e)
+      return warning === undefined || r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), warning] }
     }
     const r = await next(e)
     if (!isSideSession || r.deny !== undefined) return r

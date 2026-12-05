@@ -47,7 +47,7 @@ export const projectFor = (projects: { id: string; root: string | null }[], cwd:
 // One short message per batch; the details come from the board MCP.
 export const wakeText = (events: { seq: number; line: string }[]): string =>
   `kotar: ${events.length} event${events.length === 1 ? '' : 's'} (#${events[0].seq}` +
-  `${events.length > 1 ? `–#${events[events.length - 1].seq}` : ''}): ${events.map(e => e.line).join('; ')}. ` +
+  `${events.length > 1 ? `–#${events[events.length - 1].seq}` : ''}): ${events.map(e => e.line.replace(/\.$/, '')).join('; ')}. ` +
   'Read what you need with the board MCP (inbox, intents_pull, board), act on it by the kotar skill, then stop.'
 export const leaseWarning = (holder: { host: string; age: number }): string =>
   `kotar: this board is managed by another kotar session on ${holder.host} (seen ${Math.round(holder.age / 1000)} s ago). ` +
