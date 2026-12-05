@@ -1,5 +1,6 @@
 // The board service: what the MCP server (and later the daemon and UI) call. Every write goes through the store,
 // so it is an event; every rule comes from rules.mjs.
+import fs from 'fs';
 import path from 'path';
 import { nodeId } from './store/store.mjs';
 import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan } from './rules.mjs';
@@ -131,7 +132,11 @@ export function boardService(store) {
     },
 
     startable(project) {
-      return startableRule(store.nodes(project, 'task').map(record));
+      const root = store.project(project)?.root;
+      let config = '';
+      try { config = fs.readFileSync(path.join(root, '.claude', 'kotar.md'), 'utf8'); } catch { /* no config: no cap */ }
+      const sessions = Number(config.match(/^- Sessions:\s*(\d+)/m)?.[1]) || undefined;
+      return startableRule(store.nodes(project, 'task').map(record), { sessions });
     },
 
     // Step 5 from git: merges since the last verified checkpoint, and whether the full suite is due now.

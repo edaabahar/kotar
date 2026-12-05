@@ -38,15 +38,15 @@ const sharedFile = (fa, fb) => fa.find((x) => fb.some((y) => overlaps(x, y)));
 const isWork = (t) => t.props.kind !== 'exp'; // running experiments never block real work
 
 // Step 3: which new/queued tasks can start now, in order, and why the others wait. Picks are simulated as running,
-// so two ready notes in one area do not both come back startable.
-export function startable(tasks) {
+// so two ready notes in one area do not both come back startable. `sessions` caps how many side sessions run at once.
+export function startable(tasks, { sessions } = {}) {
   const byKey = new Map(tasks.map((t) => [t.key, t]));
   const running = tasks.filter((t) => t.props.status === 'running');
   const candidates = tasks.filter((t) => t.props.status === 'new' || t.props.status === 'queued').sort(byBoardOrder);
   const waitAge = (t) => t.props.waiting || '9999';
   const out = [];
   for (const t of candidates) {
-    const why = blockReason(t, byKey, running, candidates, waitAge);
+    const why = blockReason(t, byKey, running, candidates, waitAge, sessions);
     out.push({ key: t.key, ok: !why, why: why ?? undefined });
     if (!why) running.push(t);
   }
@@ -55,10 +55,13 @@ export function startable(tasks) {
 
 const blockersDone = (t, byKey) => (t.blockedBy ?? []).every((k) => byKey.get(k)?.props.status === 'done');
 
-function blockReason(t, byKey, running, candidates, waitAge) {
+function blockReason(t, byKey, running, candidates, waitAge, sessions) {
   if (!t.props.approved) return 'plan not approved';
   const open = (t.blockedBy ?? []).filter((k) => byKey.get(k)?.props.status !== 'done');
   if (!blockersDone(t, byKey)) return `blocked by ${open.join(', ')}`;
+  // the cap is machine load, so experiments count too; a group's notes share one session; a note done here takes none
+  const live = new Set(running.filter((r) => r.props.session !== 'here').map((r) => r.props.session || r.key)).size;
+  if (sessions && live >= sessions) return `${live} sessions run (Sessions: ${sessions})`;
   if (!isWork(t)) return null; // an experiment needs only its plan and blockers
   const work = running.filter(isWork);
   const sameArea = work.find((r) => t.props.area && r.props.area === t.props.area);

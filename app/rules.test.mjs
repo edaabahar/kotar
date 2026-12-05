@@ -31,6 +31,12 @@ assert.deepEqual(ok([T('BUG-1', { priority: 'high', needs: ['godot'], waiting: '
 assert.deepEqual(ok([T('BUG-1', { status: 'running' }), T('BUG-2', { exclusive: true })]), { 'BUG-2': 'runs alone; 1 running' });
 assert.deepEqual(ok([T('BUG-1', { status: 'running', exclusive: true }), T('BUG-2')]), { 'BUG-2': 'BUG-1 runs alone' });
 assert.deepEqual(ok([T('BUG-1', { status: 'hold' })]), {});
+// session cap: experiments count, a group's notes share one session, picks count as they are made
+const cap = (tasks, sessions) => Object.fromEntries(startable(tasks, { sessions }).map((r) => [r.key, r.ok || r.why]));
+assert.deepEqual(cap([T('EXP-1', { status: 'running' }), T('BUG-2', { status: 'running', session: 's' }), T('BUG-3', { status: 'running', session: 's' }),
+  T('BUG-4', { area: 'A' }), T('BUG-5', { area: 'B' })], 3), { 'BUG-4': true, 'BUG-5': '3 sessions run (Sessions: 3)' });
+assert.deepEqual(cap([T('BUG-1'), T('BUG-2', { area: 'B' })]), { 'BUG-1': true, 'BUG-2': true });
+assert.deepEqual(cap([T('BUG-1', { status: 'running', session: 'here' }), T('BUG-2', { area: 'B' })], 1), { 'BUG-2': true });
 console.log('rules ok');
 
 // checkpoint and merge plan (step 5)
