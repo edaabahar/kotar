@@ -1,0 +1,83 @@
+// node --experimental-sqlite --no-warnings app/serve/server.test.mjs : the daemon on a temp db and a temp git repo.
+import assert from 'assert';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFileSync } from 'child_process';
+import { openStore } from '../store/store.mjs';
+import { boardService } from '../board.mjs';
+import { startServer } from './server.mjs';
+import { wakes, summary } from './wake.mjs';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kotar-serve-'));
+const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' });
+git('init', '-q', '-b', 'main');
+git('commit', '-q', '--allow-empty', '-m', 'init');
+git('update-ref', 'refs/kotar/verified', 'HEAD');
+git('checkout', '-qb', 'w');
+git('commit', '-q', '--allow-empty', '-m', 'work');
+git('checkout', '-q', 'main');
+git('merge', '-q', '--no-ff', '-m', 'Merge BUG-001', 'w');
+
+const store = openStore(':memory:', { host: 'test' });
+store.putProject({ id: 'p', root });
+const b = boardService(store);
+b.taskCreate('p', { kind: 'bug', title: 'Price', area: 'Shop' });
+b.planSet('p', 'BUG-001', { plan: 'x', risk: 'high' });
+
+const s = await startServer({ store, port: 0, token: 't0k', tick: { tail: 20, beats: 1e6, git: 1e6, time: 1e6, sync: 1e6 } });
+const get = async (p, init) => (await fetch(s.url + p, init)).json();
+const post = (p, body) => get(p, { method: 'POST', body: JSON.stringify(body) });
+
+assert.deepEqual((await get('/api/projects')).map((p) => p.id), ['p']);
+assert.equal((await get('/api/p/p/board'))[0].key, 'BUG-001');
+assert.equal((await get('/api/p/p/inbox')).plans.length, 1);
+const d = await get('/api/p/p/derived');
+assert.deepEqual(d.waiting, [{ key: 'BUG-001', why: 'plan not approved' }]);
+assert.equal(d.checkpoint.waiting, 1); // one merge since refs/kotar/verified; the board is idle
+assert.equal(d.checkpoint.why, 'board idle');
+assert.equal((await get('/api/nope')).error, 'not found');
+
+// WebSocket: hello → snapshot; a command → ack, then the event and the new derived state arrive
+const ws = new WebSocket(s.url.replace('http', 'ws') + '/ws');
+const inbox = [];
+ws.onmessage = (m) => inbox.push(JSON.parse(m.data));
+await new Promise((r) => (ws.onopen = r));
+const until = async (pred) => { for (let i = 0; i < 200 && !inbox.some(pred); i++) await new Promise((r) => setTimeout(r, 10)); return inbox.find(pred); };
+ws.send(JSON.stringify({ type: 'hello' }));
+assert.equal((await until((m) => m.type === 'snapshot')).projects[0].id, 'p');
+ws.send(JSON.stringify({ type: 'cmd', id: 1, op: 'approve', args: { project: 'p', key: 'BUG-001' } }));
+assert.ok(await until((m) => m.type === 'ack' && m.id === 1));
+assert.deepEqual((await until((m) => m.type === 'derived' && m.startable?.length)).startable, ['BUG-001']);
+ws.send(JSON.stringify({ type: 'cmd', id: 2, op: 'transition', args: { project: 'p', key: 'BUG-001', to: 'running' } }));
+assert.match((await until((m) => m.type === 'reject' && m.id === 2)).why, /intent start/);
+
+// the orchestrator's long-poll wakes on a UI request, not on its own writes
+const lease = await post('/api/lease', { project: 'p', session: 'A', host: 'h1' });
+assert.deepEqual(lease, { ok: true });
+assert.equal((await post('/api/lease', { project: 'p', session: 'B', host: 'h2' })).holder.host, 'h1');
+const since = store.lastSeq();
+const waiting = get(`/api/wait?project=p&since=${since}&timeout=5000`);
+b.timeMark('p', 'BUG-001', 'test'); // not a wake
+ws.send(JSON.stringify({ type: 'cmd', id: 3, op: 'intent', args: { project: 'p', op: 'start', task: 'BUG-001' } }));
+const woke = await waiting;
+assert.equal(woke.events.length, 1);
+assert.match(woke.events[0].line, /UI asks start BUG-001/);
+assert.equal((await get(`/api/wait?project=p&since=${woke.seq}&timeout=50`)).events.length, 0);
+
+// a newly startable task became an alert event (it wakes too)
+assert.ok(store.eventsOf('p', 'alert').some((e) => e.patch.text === 'BUG-001 can start'));
+assert.match(summary(store.eventsSince(since, 100).filter(wakes)), /^kotar: \d+ events? \(#\d+/);
+
+// MCP over HTTP
+const m = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'board', arguments: { project: 'p' } } });
+assert.equal(JSON.parse(m.result.content[0].text)[0].key, 'BUG-001');
+assert.equal((await fetch(s.url + '/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).status, 202);
+
+// the dashboard is served
+assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);
+
+ws.close();
+await s.close();
+fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+console.log('serve ok');

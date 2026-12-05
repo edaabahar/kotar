@@ -2,7 +2,8 @@
 // so it is an event; every rule comes from rules.mjs.
 import path from 'path';
 import { nodeId } from './store/store.mjs';
-import { transitionError, startable as startableRule, byBoardOrder } from './rules.mjs';
+import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan } from './rules.mjs';
+import { mergeState } from './git.mjs';
 import { spans, show, now as timeNow, report } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
 import { facts } from '../skills/kotar/scripts/review.mjs';
@@ -131,6 +132,15 @@ export function boardService(store) {
 
     startable(project) {
       return startableRule(store.nodes(project, 'task').map(record));
+    },
+
+    // Step 5 from git: merges since the last verified checkpoint, and whether the full suite is due now.
+    checkpointDue(project) {
+      const st = mergeState(store.project(project).root);
+      return { ...checkpointDue({ waiting: st.waiting.length, tasks: store.nodes(project, 'task') }), verified: st.verified, merges: st.waiting.map((m) => m.subject) };
+    },
+    mergePlan(project, key) {
+      return mergePlan(task(project, key), mergeState(store.project(project).root).waiting.length);
     },
 
     // Questions for the user (the Inbox). `task` is optional; options: [{label, description}], recommended first.

@@ -79,3 +79,23 @@ function blockReason(t, byKey, running, candidates, waitAge) {
   }
   return null;
 }
+
+// Step 5's checkpoint (the full suite before a push): due when merges wait and the board went idle, six of them
+// piled up, or a high-risk note is about to merge (it lands alone on a verified main).
+export const CHECKPOINT_AFTER = 6;
+export function checkpointDue({ waiting, tasks }) {
+  if (!waiting) return { due: false, waiting };
+  const busy = tasks.filter((t) => ['running', 'merge-pending'].includes(t.props.status));
+  const high = tasks.find((t) => t.props.status === 'merge-pending' && t.props.risk === 'high');
+  const why = high ? `${high.key} (risk high) merges next` : waiting >= CHECKPOINT_AFTER ? `${waiting} merges wait` : !busy.length ? 'board idle' : null;
+  return { due: !!why, waiting, ...(why && { why }) };
+}
+
+// What a note's merge runs, by risk (step 5): low and normal merge now with fast checks; high waits for a
+// checkpoint over what is already waiting, then merges alone under the full suite.
+export function mergePlan(task, waiting = 0) {
+  const risk = task.props.risk || 'normal';
+  if (risk === 'low') return { risk, before: null, after: 'light', suite: 'not needed' };
+  if (risk === 'high') return { risk, before: waiting ? 'checkpoint' : null, after: 'full suite', suite: 'now, alone' };
+  return { risk, before: null, after: 'light', suite: 'next checkpoint' };
+}

@@ -2,114 +2,10 @@
 // knowledge-graph search as tools. Store: KOTAR_DB or ~/.kotar/kotar.db. Run with node --experimental-sqlite (22.12).
 import readline from 'node:readline';
 import { openStore, defaultDbPath } from '../store/store.mjs';
-import { boardService } from '../board.mjs';
-import { kgService } from '../kg.mjs';
+import { mcpHandler } from './tools.mjs';
 
-const store = openStore(defaultDbPath());
-const board = boardService(store);
-const kg = kgService(store);
-const actor = process.env.KOTAR_ACTOR || 'claude';
-
-const str = (description) => ({ type: 'string', description });
-const arr = (description, items = { type: 'string' }) => ({ type: 'array', items, description });
-const obj = (description) => ({ type: 'object', description });
-const PROJECT = { project: str("Project id; omit to use the one this session's folder belongs to.") };
-const KEY = { key: str('Task key, e.g. BUG-142.') };
-const tool = (name, description, properties, required, run) =>
-  ({ name, description, inputSchema: { type: 'object', properties, required }, run });
-const proj = (a) => board.resolveProject(a.project ?? process.cwd());
-
-const TOOLS = [
-  tool('project_list', 'Projects in the store with task counts per status.', {}, [], () => board.projects()),
-  tool('board', 'Tasks of a project, board order (priority, bugs first, number). Open ones unless status/all is given.',
-    { ...PROJECT, status: arr('Statuses to list.'), area: str('Only this area.'), kind: str('bug, enh or exp.'), all: { type: 'boolean', description: 'Include done.' } }, [],
-    (a) => board.board(proj(a), a)),
-  tool('task_get', 'One task: props (sections, plan, flags), ver, blockedBy, blocks, files, group, related.', { ...PROJECT, ...KEY }, ['key'],
-    (a) => board.taskGet(proj(a), a.key)),
-  tool('task_create', 'Record a new task (status new); returns its key.',
-    { ...PROJECT, kind: str('bug, enh or exp.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
-      sections: obj('Sections by name: Symptom / Request / Question, Guidance ...'), files: arr('Paths it likely touches.'), blockedBy: arr('Task keys.') },
-    ['kind', 'title'], (a) => board.taskCreate(proj(a), a, actor)),
-  tool('task_update', 'Change fields (not status); `sections` merges per section. Pass `ver` from task_get to refuse a stale write.',
-    { ...PROJECT, ...KEY, patch: obj('Fields to set; null removes one.'), ver: { type: 'integer' }, files: arr('Replace the touched files.'), blockedBy: arr('Replace the blockers.') },
-    ['key'], (a) => {
-      const p = proj(a);
-      if (a.files) board.setFiles(p, a.key, a.files, actor);
-      if (a.blockedBy) board.setBlockedBy(p, a.key, a.blockedBy, actor);
-      return a.patch ? board.taskUpdate(p, a.key, a.patch, { ver: a.ver, actor }) : board.taskGet(p, a.key);
-    }),
-  tool('task_transition', 'Move a task along the flow (new, queued, hold, running, merge-pending, done, stuck). Refused when the flow or a rule forbids it (running needs an approved plan).',
-    { ...PROJECT, ...KEY, to: str('Target status.'), reason: str('Why (kept as lastReason).'), ver: { type: 'integer' }, fields: obj('Fields set with it, e.g. {session, branch}.') },
-    ['key', 'to'], (a) => board.transition(proj(a), a.key, a.to, { reason: a.reason, ver: a.ver, fields: a.fields, actor })),
-  tool('plan_set', 'Write the plan (step 2b) and its short version (step 2c); clears an earlier approval.',
-    { ...PROJECT, ...KEY, plan: str('Plan text (Intent, Right way, Shortcuts ruled out, Scope, Approach, Done when, Risks).'), tests: str('Tests text (Run, New, Budget).'),
-      short: str('The 15-line short plan.'), files: arr('Files in scope.'), size: str('S, M or L.'), risk: str('low, normal or high.'), needs: arr('Resources.'),
-      exclusive: { type: 'boolean' }, model: str('Build model override.') }, ['key'], (a) => board.planSet(proj(a), a.key, a, actor)),
-  tool('plan_approve', 'Approve the plan (auto: true when auto mode approved it).', { ...PROJECT, ...KEY, auto: { type: 'boolean' } }, ['key'],
-    (a) => board.planApprove(proj(a), a.key, { auto: a.auto, actor })),
-  tool('startable', 'Step 3 in code: each new/queued task with ok, or why it waits (plan, blockers, area, files, resources, exclusive).', PROJECT, [],
-    (a) => board.startable(proj(a))),
-  tool('question_ask', "Put a decision to the user (shows in the UI Inbox). Options: [{label, description}], recommended first.",
-    { ...PROJECT, task: str('Task key, if about one.'), text: str('The question, standing on its own.'), options: arr('Choices.', { type: 'object' }) }, ['text'],
-    (a) => board.questionAsk(proj(a), a, actor)),
-  tool('question_answer', "Record the user's answer to a question.", { ...PROJECT, id: str('Question id, Q-n.'), answer: str('The answer.') }, ['id', 'answer'],
-    (a) => board.questionAnswer(proj(a), a.id, a.answer, actor)),
-  tool('inbox', 'What waits on the user: open questions, plans to approve, stuck tasks.', PROJECT, [], (a) => board.inbox(proj(a))),
-  tool('intents_pull', 'Pending requests from the UI (start, hold, queue, answer, checkpoint, push) for the orchestrator.', PROJECT, [],
-    (a) => board.intentsPull(proj(a))),
-  tool('intent_ack', 'Mark a UI request done or refused (with a note the UI shows).', { ...PROJECT, id: str('Intent id, I-n.'), done: { type: 'boolean' }, note: str('Why, when refused.') }, ['id'],
-    (a) => board.intentAck(proj(a), a.id, { done: a.done !== false, note: a.note }, actor)),
-  tool('time_mark', "Mark the start of a task's phase (plan, approval, develop, test, review, merge, report, done).", { ...PROJECT, ...KEY, phase: str('Phase name.') }, ['key', 'phase'],
-    (a) => board.timeMark(proj(a), a.key, a.phase, actor)),
-  tool('time_now', 'Open tasks: the phase each is in, its seconds, and test seconds so far (the watch, step 0b).', PROJECT, [],
-    (a) => board.timeNow(proj(a))),
-  tool('time_show', "A task's seconds per phase and total (its Time section).", { ...PROJECT, ...KEY }, ['key'], (a) => board.timeShow(proj(a), a.key)),
-  tool('time_report', 'The time report as markdown (phase totals, per task, gantt).', PROJECT, [], (a) => board.timeReport(proj(a))),
-  tool('principles', "Areas' laws, theories and hypotheses with evidence; status: only hypotheses, with promote?/drop?.",
-    { ...PROJECT, areas: arr('Area names; none for all.'), status: { type: 'boolean' } }, [], (a) => board.principles(proj(a), a.areas ?? [], a)),
-  tool('review_facts', "Post-merge review facts for a task's branch (minutes vs budget, commits, files outside the plan, flags). Run before merging.",
-    { ...PROJECT, ...KEY, branch: str('The side branch.') }, ['key', 'branch'], (a) => board.reviewFacts(proj(a), a.key, a.branch)),
-  tool('session_heartbeat', "A side session's sign of life: its state (working, testing, waiting, reporting) and a short note.",
-    { ...PROJECT, session: str('local_… id.'), task: str('Task key.'), state: str('State.'), note: str('One line.') }, ['session'],
-    (a) => board.heartbeat(proj(a), a, actor)),
-  tool('kg_open', 'Start a steered search of the project graph (tasks, files, areas, principles). Returns seeds with handles and the edges each can expand.',
-    { ...PROJECT, query: str('What you look for: words, a task key, a file path.'), budget: { type: 'integer', description: 'Steps before it says stop (default 8).' }, kinds: arr('Only these node kinds.') },
-    ['query'], (a) => kg.open(proj(a), a.query, a)),
-  tool('kg_steer', 'Keep, drop and expand by handle; returns only the new frontier. expand: {"n3": ["touches", "blocked_by<"]} ("<" follows incoming edges; [] every kind).',
-    { search: str('Search id from kg_open.'), keep: arr('Handles.'), drop: arr('Handles.'), expand: obj('Handle → edge kinds.') }, ['search'],
-    (a) => kg.steer(a.search, a)),
-  tool('kg_get', 'Full props of one node in a search.', { search: str('Search id.'), h: str('Handle.') }, ['search', 'h'], (a) => kg.get(a.search, a.h)),
-  tool('kg_path', 'How two nodes connect (up to 4 edges).', { search: str('Search id.'), from: str('Handle.'), to: str('Handle.') }, ['search', 'from', 'to'],
-    (a) => kg.path(a.search, a.from, a.to)),
-  tool('kg_close', 'End a search with feedback (useful / irrelevant handles, your conclusion); it reweights the walked edges.',
-    { search: str('Search id.'), useful: arr('Handles.'), irrelevant: arr('Handles.'), conclusion: str('One line.') }, ['search'],
-    (a) => kg.close(a.search, a)),
-];
-
-const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
-
-function handle({ id, method, params }) {
-  if (method === 'initialize') {
-    return send({ id, result: {
-      protocolVersion: params?.protocolVersion || '2025-06-18',
-      capabilities: { tools: {} },
-      serverInfo: { name: 'kotar-board', version: '0.1.0' },
-      instructions: 'kotar board store: tasks, plans, questions, intents, time and a steered project graph search. Status changes go through task_transition; startable answers step 3.',
-    } });
-  }
-  if (method === 'ping') return send({ id, result: {} });
-  if (method === 'tools/list') return send({ id, result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } });
-  if (method === 'tools/call') {
-    const t = TOOLS.find((x) => x.name === params?.name);
-    if (!t) return send({ id, error: { code: -32602, message: `Unknown tool ${params?.name}` } });
-    try {
-      return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(t.run(params.arguments || {})) }] } });
-    } catch (e) {
-      return send({ id, result: { content: [{ type: 'text', text: String(e?.message || e) }], isError: true } });
-    }
-  }
-  if (id !== undefined) send({ id, error: { code: -32601, message: `Method not found: ${method}` } });
-}
+const handle = mcpHandler(openStore(defaultDbPath()), { actor: process.env.KOTAR_ACTOR || 'claude' });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return;
@@ -117,7 +13,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try {
     req = JSON.parse(line);
   } catch {
-    return send({ id: null, error: { code: -32700, message: 'Parse error' } });
+    return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
   }
-  handle(req);
+  const res = handle(req);
+  if (res) send(res);
 });

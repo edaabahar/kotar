@@ -1,6 +1,7 @@
 // node app/rules.test.mjs
 import assert from 'assert';
 import { transitionError, startable, byBoardOrder } from './rules.mjs';
+import { checkpointDue, mergePlan } from './rules.mjs';
 
 const T = (key, props = {}, extra = {}) => ({ key, props: { kind: key.startsWith('BUG') ? 'bug' : key.startsWith('EXP') ? 'exp' : 'enh', status: 'queued', priority: 'medium', approved: 'x', ...props }, blockedBy: [], files: [], ...extra });
 
@@ -31,3 +32,16 @@ assert.deepEqual(ok([T('BUG-1', { status: 'running' }), T('BUG-2', { exclusive: 
 assert.deepEqual(ok([T('BUG-1', { status: 'running', exclusive: true }), T('BUG-2')]), { 'BUG-2': 'BUG-1 runs alone' });
 assert.deepEqual(ok([T('BUG-1', { status: 'hold' })]), {});
 console.log('rules ok');
+
+// checkpoint and merge plan (step 5)
+
+const C = (key, status, risk) => ({ key, props: { status, risk } });
+assert.deepEqual(checkpointDue({ waiting: 0, tasks: [] }), { due: false, waiting: 0 });
+assert.equal(checkpointDue({ waiting: 2, tasks: [C('BUG-1', 'running')] }).due, false);
+assert.equal(checkpointDue({ waiting: 2, tasks: [C('BUG-1', 'done')] }).why, 'board idle');
+assert.equal(checkpointDue({ waiting: 6, tasks: [C('BUG-1', 'running')] }).why, '6 merges wait');
+assert.match(checkpointDue({ waiting: 1, tasks: [C('BUG-1', 'merge-pending', 'high')] }).why, /BUG-1 \(risk high\)/);
+assert.equal(mergePlan(C('a', 'x', 'low')).suite, 'not needed');
+assert.equal(mergePlan(C('a', 'x')).suite, 'next checkpoint');
+assert.deepEqual(mergePlan(C('a', 'x', 'high'), 3), { risk: 'high', before: 'checkpoint', after: 'full suite', suite: 'now, alone' });
+console.log('rules checkpoint ok');

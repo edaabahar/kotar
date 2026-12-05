@@ -1,0 +1,30 @@
+// Which events wake the orchestrator session, and the one line each becomes in its wake message. Pure.
+// Wake: a UI request, the user's answer or edit, a side session reporting or waiting, a daemon alert.
+// Not: heartbeats while working, time marks, the orchestrator's own writes.
+const keyOf = (id) => String(id ?? '').split(':').slice(2).join(':');
+const kindOf = (id) => String(id ?? '').split(':')[1];
+
+export function wakes(e) {
+  if (e.op === 'alert') return true;
+  if (e.op === 'session.heartbeat') return ['reporting', 'waiting'].includes(e.patch.state);
+  if (e.op === 'node.put') return kindOf(e.node) === 'intent';
+  if (e.op === 'node.patch') {
+    if (kindOf(e.node) === 'question') return e.patch.state === 'answered';
+    if (kindOf(e.node) === 'task') return e.actor === 'user';
+  }
+  return false;
+}
+
+export function line(e) {
+  const key = keyOf(e.node);
+  if (e.op === 'alert') return e.patch.text;
+  if (e.op === 'session.heartbeat') return `${key || e.patch.session} session ${e.patch.state}${e.patch.note ? `: ${e.patch.note}` : ''}`;
+  if (e.op === 'node.put' && kindOf(e.node) === 'intent') return `UI asks ${e.patch.op}${e.patch.task ? ` ${e.patch.task}` : ''} (${key})`;
+  if (kindOf(e.node) === 'question') return `${key} answered: ${e.patch.answer}`;
+  if (e.patch.status) return `${key} → ${e.patch.status} (${e.actor})`;
+  return `${key} changed by ${e.actor}: ${Object.keys(e.patch).join(', ')}`;
+}
+
+// The wake message: short; details come from the board MCP.
+export const summary = (events) =>
+  `kotar: ${events.length} event${events.length === 1 ? '' : 's'} (#${events[0].seq}${events.length > 1 ? `–#${events.at(-1).seq}` : ''}): ${events.map(line).join('; ')}`;

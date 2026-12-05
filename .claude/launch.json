@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "kotar-serve",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--experimental-sqlite", "--no-warnings", "app/serve/server.mjs", "--port", "4848"],
+      "port": 4848
+    }
+  ]
+}
