@@ -19,7 +19,7 @@ How a task goes:
 3. **Do**: a side session executes the plan in its own worktree; a check every 5 minutes nudges or re-dispatches stuck sessions.
 4. **Review**: at merge, `review.mjs` measures time against the size budget and files changed outside the plan; the note gets a **Review** with warnings and suggestions, and repeated problems become proposed rules.
 
-On screen: a live counter, `kotar · 3 waiting · 2 active · 14 done` (plus `· 1 stuck` when needed). On the desktop app it is a small widget you can drag; elsewhere it is a row above the prompt. Hidden in projects without a board.
+On screen: a live counter, `kotar · 3 waiting · 2 active · 14 done` (plus `· 1 stuck` when needed), and on a `Store: db` board a Dashboard link that opens the board in `kotar serve`. On the desktop app it is a small widget you can drag; elsewhere it is a row above the prompt. Hidden in projects without a board.
 
 ## Using it in a project
 The first `/kotar` in a project sets up the board:

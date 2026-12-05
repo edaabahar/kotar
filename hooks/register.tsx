@@ -126,6 +126,10 @@ async function flush($: any): Promise<void> {
   await $.prompt.submit({ text: wakeText(batch) })
 }
 
+// The dashboard page of this board (db boards only; the daemon serves it).
+const dashboardUrl = (): string | undefined =>
+  bridge ? `${bridge.base}/#/${encodeURIComponent(bridge.project)}/board` : undefined
+
 // Reads the board named in <project>/.claude/kotar.md; no kotar.md, no band.
 async function refresh($: any): Promise<void> {
   let next: Counts | null = null
@@ -229,29 +233,37 @@ export const register: Register = on => {
     const c = await read($, counts)
     if (e.props.hasSurvey || c === null || isPlaced) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Link, Text } = $.ui.resolve(e)
+    const url = dashboardUrl()
     return (
-      <Box>
+      <Box gap={1}>
         <Text dimColor>
           kotar · {c.waiting} waiting · {c.active} active · {c.done} done
           {c.stuck > 0 ? ` · ${c.stuck} stuck` : ''}
         </Text>
+        {url && <Link href={url} label="Dashboard" />}
       </Box>
     )
   })
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const c = await read($, counts)
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Link, Text } = $.ui.resolve(e)
     if (c === null) return <Text dimColor>no board</Text>
+    const url = dashboardUrl()
+    const dash = url && <Link href={url} label="Dashboard" />
     if (e.props.placement === 'widget') {
       return (
-        <Text>
-          {c.waiting} waiting · {c.active} active · {c.done} done{c.stuck > 0 ? ` · ${c.stuck} stuck` : ''}
-        </Text>
+        <Box gap={1}>
+          <Text>
+            {c.waiting} waiting · {c.active} active · {c.done} done{c.stuck > 0 ? ` · ${c.stuck} stuck` : ''}
+          </Text>
+          {dash}
+        </Box>
       )
     }
     return (
       <Box flexDirection="column">
+        {dash}
         <Text>{c.waiting} waiting</Text>
         <Text>{c.active} active</Text>
         <Text>{c.done} done</Text>
