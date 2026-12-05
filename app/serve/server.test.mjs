@@ -82,6 +82,15 @@ const m = await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', para
 assert.equal(JSON.parse(m.result.content[0].text)[0].key, 'BUG-001');
 assert.equal((await fetch(s.url + '/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).status, 202);
 
+// board_wait: the orchestrator's watch inside its own turn blocks until a wake-worthy event, then returns it
+const mark = store.lastSeq();
+const watched = post('/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'board_wait', arguments: { project: 'p', since: mark, timeout: 10 } } });
+b.timeMark('p', 'BUG-001', 'review'); // not a wake: it keeps waiting
+setTimeout(() => b.intentAdd('p', { op: 'hold', task: 'BUG-001' }, 'user'), 300);
+const w = JSON.parse((await watched).result.content[0].text);
+assert.deepEqual(w.events.map((e) => e.line.replace(/\(I-\d+\)/, '')), ['UI asks hold BUG-001 ']);
+assert.equal(w.seq, store.lastSeq());
+
 // the dashboard is served
 assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);
 

@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type { Counts } from '../types'
 import {
   boardDir, isWorktree, LEASE_EVERY_MS, leaseWarning, PLAN_TOOL, planReminder, projectFor, statusOf, tally, usesDb,
-  WAKE_DEBOUNCE_MS, wakeText, withLocalMain, activeText,
+  WAKE_DEBOUNCE_MS, wakeText, withLocalMain, activeText, seenSeq,
 } from './count'
 
 const BOARD_TOOL = 'mcp__plugin_kotar_board__'
@@ -215,6 +215,14 @@ export const register: Register = on => {
         await lease($)
       }
       const r = await next(e)
+      // board_wait handed the session these events in its own turn: they are not woken again after it
+      if (e.tool === `${BOARD_TOOL}board_wait` && r.deny === undefined) {
+        const seq = seenSeq(JSON.stringify(r.result ?? ''))
+        if (seq !== undefined) {
+          since = Math.max(since ?? 0, seq)
+          held = held.filter((x) => x.seq > seq)
+        }
+      }
       return warning === undefined || r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), warning] }
     }
     const r = await next(e)

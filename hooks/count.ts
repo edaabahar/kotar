@@ -51,7 +51,13 @@ export const wakeText = (events: { seq: number; line: string }[]): string =>
   'Read what you need with the board MCP (inbox, intents_pull, board), act on it by the kotar skill, then stop.'
 export const activeText = (project: string): string =>
   `kotar: this session is the active kotar session for ${project} (it holds the board's lease). Requests from the ` +
-  'dashboard, answers and side session reports arrive here as "kotar: N events" messages; handle them with the kotar skill.'
+  'dashboard, answers and side session reports: keep watching them with board_wait inside your turn (only a turn the ' +
+  'user started may start sessions); when no turn runs they arrive as "kotar: N events" messages. Use the kotar skill.'
+// The highest seq in a board_wait result (its JSON text may be quoted again inside the tool's record).
+export function seenSeq(text: string): number | undefined {
+  const all = [...text.matchAll(/\\*"seq\\*":(\d+)/g)].map((m) => Number(m[1]))
+  return all.length ? Math.max(...all) : undefined
+}
 export const leaseWarning = (holder: { host: string; age: number }): string =>
   `kotar: this board is managed by another kotar session on ${holder.host} (seen ${Math.round(holder.age / 1000)} s ago). ` +
   'Do not start, merge or change statuses from this session; tell the user once.'

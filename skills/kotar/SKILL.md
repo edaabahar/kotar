@@ -110,9 +110,17 @@ are read and written changes:
   `/kotar:index`). Step 5's checkpoint: `checkpoint_due`; what a merge runs by risk: `merge_plan`.
 - **The dashboard and the wake:** `kotar serve` (`app/serve/server.mjs`, http://localhost:4747) shows the board live
   and takes the user's start, hold, queue, approve and answer clicks. A new main-checkout session becomes the active kotar session by itself when no other one is live (kotar's hook
-  tells it so once); while it runs, that session holds the board's lease and wakes it with one `kotar: N events ...` message per batch: read
-  `intents_pull` and `inbox`, act, and stop. If the hook says another session manages the board, change nothing
-  and tell the user once. **Sync:** `Sync: manual | hourly | off` in the app's settings; `app/sync.mjs <project>
+  tells it so once); while it runs, that session holds the board's lease. If the hook says another session manages
+  the board, change nothing and tell the user once.
+- **Watch in your own turn (`board_wait`):** the app lets only a turn the user started start sessions; a turn opened by
+  kotar's wake or another session's message cannot. So the kotar session does not end its turn while any task is
+  new, queued, running or merge-pending: it calls `board_wait` (`since` = the last `seq` it got, `timeout: 300`) and
+  handles what comes back in the same turn (`intents_pull`, `inbox`, a ready task started at once through step 3),
+  then waits again. An empty result is the 5-minute check of step 0b (no `CronCreate` in db mode). It ends the turn
+  when none of those statuses is left, or when the user says stop, and says so.
+- **A `kotar: N events ...` wake** comes only when no turn runs. Handle it (`intents_pull`, `inbox`), but it cannot
+  start sessions: for each task that could start, propose a card (`start_session`, `own_initiative`) and tell the
+  user once that one message from them (e.g. "devam") starts them all and resumes the watch. **Sync:** `Sync: manual | hourly | off` in the app's settings; `app/sync.mjs <project>
   --push` shares the board through `refs/kotar/state` only (never main or a worktree).
 - **Side sessions:** the brief gives the task key and tells them to call `session_heartbeat` (working, testing,
   waiting, reporting) and `time_mark` for their own phases; they never change a status.

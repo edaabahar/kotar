@@ -1,6 +1,6 @@
 // node --experimental-strip-types hooks/count.test.mjs
 import assert from 'assert'
-import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning, activeText } from './count.ts'
+import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning, activeText, seenSeq } from './count.ts'
 assert.deepEqual(tally(['new', 'queued', 'running', 'merge-pending', 'done', 'done', 'stuck', 'x']), { waiting: 2, active: 2, done: 2, stuck: 1 })
 assert.equal(statusOf('---\nstatus: merge-pending\n---\n'), 'merge-pending')
 assert.equal(statusOf('no frontmatter'), undefined)
@@ -24,4 +24,6 @@ assert.match(wakeText([{ seq: 4, line: 'a' }, { seq: 9, line: 'b' }]), /^kotar: 
 assert.equal(wakeText([{ seq: 1, line: 'tell the user once.' }]).includes('once.. '), false)
 assert.match(activeText('pixy'), /active kotar session for pixy/)
 assert.match(leaseWarning({ host: 'desk', age: 20400 }), /on desk \(seen 20 s ago\)/)
+assert.equal(seenSeq(JSON.stringify([{ type: 'text', text: JSON.stringify({ seq: 41, events: [{ seq: 40, line: 'x' }] }) }])), 41)
+assert.equal(seenSeq('Error: no kotar project'), undefined)
 console.log('count ok')

@@ -231,7 +231,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     try {
       if (url.pathname === '/mcp' && req.method === 'POST') {
         const msg = await body(req);
-        const out = Array.isArray(msg) ? msg.map(mcp).filter(Boolean) : mcp(msg);
+        const out = Array.isArray(msg) ? (await Promise.all(msg.map(mcp))).filter(Boolean) : await mcp(msg);
         if (!out || (Array.isArray(out) && !out.length)) { res.writeHead(202); return res.end(); }
         return json(res, 200, out);
       }

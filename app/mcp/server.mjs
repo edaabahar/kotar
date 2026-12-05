@@ -15,6 +15,5 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } catch {
     return send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
   }
-  const res = handle(req);
-  if (res) send(res);
+  handle(req).then((res) => res && send(res));
 });

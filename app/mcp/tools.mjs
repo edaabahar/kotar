@@ -1,6 +1,7 @@
 // The board MCP's tools and its JSON-RPC handler, shared by the stdio server (server.mjs) and the daemon's /mcp.
 import { boardService } from '../board.mjs';
 import { kgService } from '../kg.mjs';
+import { wakes, line } from '../serve/wake.mjs';
 
 export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board = boardService(store), kg = kgService(store) } = {}) {
   const str = (description) => ({ type: 'string', description });
@@ -11,6 +12,19 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   const tool = (name, description, properties, required, run) =>
     ({ name, description, inputSchema: { type: 'object', properties, required }, run });
   const proj = (a) => board.resolveProject(a.project ?? cwd);
+  // The orchestrator's watch inside its own turn: wake-worthy events after `since` (now when omitted), or none at
+  // the timeout. Reads the store, so it works with or without the daemon (alerts only come from the daemon).
+  const waitFor = async (a) => {
+    const p = proj(a);
+    const since = a.since ?? store.lastSeq();
+    const end = Date.now() + Math.min(a.timeout ?? 600, 1800) * 1000;
+    for (;;) {
+      const all = store.eventsSince(since, 5000);
+      const events = all.filter((e) => e.project === p && wakes(e));
+      if (events.length || Date.now() >= end) return { seq: all.length ? all.at(-1).seq : since, events: events.map((e) => ({ seq: e.seq, line: line(e) })) };
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
   
   const TOOLS = [
     tool('project_list', 'Projects in the store with task counts per status.', {}, [], () => board.projects()),
@@ -54,6 +68,8 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('inbox', 'What waits on the user: open questions, plans to approve, stuck tasks.', PROJECT, [], (a) => board.inbox(proj(a))),
     tool('intents_pull', 'Pending requests from the UI (start, hold, queue, answer, checkpoint, push) for the orchestrator.', PROJECT, [],
       (a) => board.intentsPull(proj(a))),
+    tool('board_wait', "Block until something on the board needs the orchestrator (a UI request, the user's answer or edit, a side session reporting or waiting, a daemon alert), then return those events. Pass the returned seq as since next time; events: [] means the timeout passed.",
+      { ...PROJECT, since: { type: 'integer', description: 'Last seq handled; omit for now.' }, timeout: { type: 'integer', description: 'Seconds (default 600, max 1800).' } }, [], waitFor),
     tool('intent_ack', 'Mark a UI request done or refused (with a note the UI shows).', { ...PROJECT, id: str('Intent id, I-n.'), done: { type: 'boolean' }, note: str('Why, when refused.') }, ['id'],
       (a) => board.intentAck(proj(a), a.id, { done: a.done !== false, note: a.note }, actor)),
     tool('time_mark', "Mark the start of a task's phase (plan, approval, develop, test, review, merge, report, done).", { ...PROJECT, ...KEY, phase: str('Phase name.') }, ['key', 'phase'],
@@ -89,7 +105,7 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   
   // One JSON-RPC request → its response (null for a notification).
   const send = (msg) => ({ jsonrpc: '2.0', ...msg });
-  return function handle({ id, method, params }) {
+  return async function handle({ id, method, params }) {
     if (method === 'initialize') {
       return send({ id, result: {
         protocolVersion: params?.protocolVersion || '2025-06-18',
@@ -104,7 +120,7 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       const t = TOOLS.find((x) => x.name === params?.name);
       if (!t) return send({ id, error: { code: -32602, message: `Unknown tool ${params?.name}` } });
       try {
-        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(t.run(params.arguments || {})) }] } });
+        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(await t.run(params.arguments || {})) }] } });
       } catch (e) {
         return send({ id, result: { content: [{ type: 'text', text: String(e?.message || e) }], isError: true } });
       }
