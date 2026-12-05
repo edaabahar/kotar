@@ -3,6 +3,9 @@
 import path from 'path';
 import { nodeId } from './store/store.mjs';
 import { transitionError, startable as startableRule, byBoardOrder } from './rules.mjs';
+import { spans, show, now as timeNow, report } from '../skills/kotar/scripts/timelog.mjs';
+import { verdict } from '../skills/kotar/scripts/principles.mjs';
+import { facts } from '../skills/kotar/scripts/review.mjs';
 
 const PREFIX = { bug: 'BUG', enh: 'ENH', exp: 'EXP' };
 const now = () => new Date().toISOString();
@@ -176,6 +179,33 @@ export function boardService(store) {
       store.record(project, n.id, 'time.mark', { phase, at: now() }, { actor });
       return { key, phase };
     },
+    // Time: the time.mark events in timelog.mjs's shape, so its now / show / report work unchanged.
+    marks: (project) => store.eventsOf(project, 'time.mark').filter((e) => e.node)
+      .map((e) => ({ at: e.patch.at ?? e.at, id: keyOf(e.node), phase: e.patch.phase })),
+    timeNow: (project) => timeNow(svc.marks(project)) || 'No open notes.',
+    timeShow: (project, key) => show(spans(svc.marks(project)), key),
+    timeReport: (project) => report(spans(svc.marks(project))),
+
+    // An area's laws, theories and hypotheses (all areas when none named); evidence comes from the graph.
+    principles(project, areas = [], { status = false } = {}) {
+      const want = areas.map((a) => a.toLowerCase());
+      return store.nodes(project, 'principle')
+        .filter((n) => !want.length || want.includes(String(n.props.area).toLowerCase()))
+        .filter((n) => !status || n.props.kind === 'hypothesis')
+        .map((n) => {
+          const ev = (k) => store.edgesTo(n.id, k).map((e) => keyOf(e.src));
+          const p = { area: n.props.area, kind: n.props.kind, text: n.props.text, for: ev('evidence_for'), against: ev('evidence_against') };
+          return { ...p, verdict: verdict(p) || undefined };
+        });
+    },
+
+    // review.mjs's facts with the plan's files and fields from the db; git runs in the project root.
+    reviewFacts(project, key, branch) {
+      const t = svc.taskGet(project, key);
+      const p = t.props;
+      return facts({ planned: t.files, size: p.size, started: p.started, nudges: p.nudges, retries: p.retries, branch, repo: store.project(project).root });
+    },
+
     heartbeat(project, { session, task: key = null, state = 'working', note = '' }, actor = 'session') {
       store.record(project, key ? tid(project, key) : null, 'session.heartbeat', { session, state, note, at: now() }, { actor });
       return { ok: true };

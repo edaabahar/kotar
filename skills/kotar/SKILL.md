@@ -14,7 +14,8 @@ Everything project-specific lives in the project's `.claude/kotar.md`. Read it b
 Its sections fill in the gaps marked *(config)* below:
 
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
-  `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each suite checkpoint (step 5).
+  `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each suite checkpoint (step 5), and
+  `Store` (`vault`, the default, or `db`): where the board lives (**Store: db** below).
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
 - **Merge**: the full suite, run on main at a checkpoint over the merges collected since the last one (step 5),
   and what to do when it fails. An optional `Light:` line names fast checks (a build, lint or parse check) run right
@@ -74,6 +75,34 @@ List script *(config: Board)*: when enabled, whenever you create a note or chang
 open/done lists in the board notes and the `Board.canvas` overview. Never edit those lists or the canvas by hand.
 Only the main checkout edits the board; side sessions never touch it. After each board change, commit only
 the board from the main checkout *(config: Board, message style)*, so unrelated work is never swept in.
+
+## Store: db (the kotar app)
+
+`Store: db` in **Board** *(config)* moves the board from the vault into the kotar app's database, read and written
+through the `board` MCP tools (`mcp__plugin_kotar_board__*`). Every rule in this file still holds; only where things
+are read and written changes:
+- **Switching:** `node --experimental-sqlite --no-warnings <this skill's directory>/../../app/store/import.mjs "<repo root>"`
+  imports the vault (notes, areas, principles, time marks; a note past `new` with a Plan counts as approved). Then set
+  `Store: db`. The vault stays as a read-only archive; re-run the import only while the store is still `vault`.
+- **Read:** `board`, `task_get` instead of note files. No list script, no board commit.
+- **Record:** `task_create` (the template's sections as `sections`, plus `files`, `blockedBy`); fields and
+  **Guidance**: `task_update` with the `ver` you read (a stale write is refused: read again).
+- **Status:** only `task_transition`; it refuses a step the flow forbids and `running` without an approved plan, and it
+  marks the time phase.
+- **Plan (2b):** `plan_set` (plan, tests, short, size, risk, files, needs, exclusive, model); **approve (2c):**
+  `plan_approve` (`auto: true` in auto mode).
+- **Step 3:** `startable` says which can start and why each other one waits; act on it as it is.
+- **Decisions:** ask with `AskUserQuestion` as always, and also `question_ask` so the app's Inbox shows it; an answer
+  from either place is recorded with `question_answer` and acted on. `inbox` lists what waits on the user.
+- **App requests:** at step 1 and on each watch, `intents_pull`; carry each out (start, hold, queue, answer,
+  checkpoint, push) through the steps of this file and close it with `intent_ack` (`done: false` with a note when a
+  rule refuses it).
+- **Time, principles, review:** `time_mark`, `time_now`, `time_show`, `time_report` replace `timelog.mjs`;
+  `principles` replaces `principles.mjs`; `review_facts` replaces `review.mjs`.
+- **Side sessions:** the brief gives the task key and tells them to call `session_heartbeat` (working, testing,
+  waiting, reporting) and `time_mark` for their own phases; they never change a status.
+- **Prior art (2b, review, a failing suite):** `kg_open` with the symptom or file, `kg_steer` along `touches`,
+  `touches<`, `in_area`, `blocked_by<`, `evidence_for`, then `kg_close` naming what was useful (it teaches the graph).
 
 **Principles.** Each area note may hold the subject's laws, theories and hypotheses under `## Principles`
 (`## İlkeler`; keys `law`/`yasa`, `theory`/`teori`, `hypothesis`/`hipotez`), one line each. A **law** must hold: work

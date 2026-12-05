@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { openStore, nodeId } from './store.mjs';
 import { parseTask, parseArea } from './vault.mjs';
+import { logFile } from '../../skills/kotar/scripts/timelog.mjs';
 
 const TASK_DIRS = ['Bugs', 'Enhancements', 'Experiments'];
 const AREA_DIRS = ['Areas', 'Alanlar'];
@@ -66,6 +67,8 @@ export function importVault(store, { root, project = path.basename(root), actor 
     const files = new Set();
     for (const t of tasks) {
       const tid = id('task', t.id);
+      // Notes from before `approved:` existed: a plan that already got past `new` was approved the old way.
+      if (t.props.sections?.Plan && !t.props.approved && t.props.status !== 'new') t.props.approved = 'imported';
       store.putNode({ project, kind: 'task', key: t.id, props: t.props }, { actor });
       counts.tasks++;
       if (t.props.area) store.setLinks(tid, 'in_area', [id('area', t.props.area)], { actor });
@@ -81,6 +84,19 @@ export function importVault(store, { root, project = path.basename(root), actor 
       store.setLinks(tid, 'touches', t.files.map((p) => id('file', p)), { actor });
     }
     counts.files = files.size;
+
+    // Time marks from <git common dir>/kotar/time.jsonl, once each (same task, phase and time).
+    let file = null;
+    try { file = logFile(root); } catch { /* not a git repo */ }
+    if (file && fs.existsSync(file)) {
+      const seen = new Set(store.eventsOf(project, 'time.mark').map((e) => `${e.node} ${e.patch.phase} ${e.patch.at}`));
+      for (const m of fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l))) {
+        const node = id('task', m.id);
+        if (!known.has(m.id) || seen.has(`${node} ${m.phase} ${m.at}`)) continue;
+        store.record(project, node, 'time.mark', { phase: m.phase, at: m.at }, { actor });
+        counts.marks = (counts.marks ?? 0) + 1;
+      }
+    }
   });
   counts.edges = store.exportProject(project).edges.length;
   return { project, board, counts, warnings };

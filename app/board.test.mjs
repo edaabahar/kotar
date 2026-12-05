@@ -60,4 +60,13 @@ assert.deepEqual(marks, ['plan', 'develop', 'plan', 'test']);
 b.heartbeat('p', { session: 'local_1', task: a.key, state: 'testing' });
 assert.equal(s.eventsFor('p:task:BUG-001', 'session.heartbeat').length, 1);
 assert.deepEqual(b.projects()[0].counts, { running: 1, new: 1 });
+assert.match(b.timeShow('p', a.key), /- test: .*\n- total:/);
+assert.match(b.timeNow('p'), /^BUG-001 test \d+ test \d+/);
+assert.match(b.timeReport('p'), /^# Time Report/);
+
+// principles with evidence from the graph
+s.putNode({ project: 'p', kind: 'principle', key: 'Shop#1', props: { kind: 'hypothesis', text: 'Prices round down', area: 'Shop' } });
+for (const k of ['BUG-001', 'BUG-002']) s.link(`p:task:${k}`, 'p:principle:Shop#1', 'evidence_for');
+assert.deepEqual(b.principles('p', ['shop'], { status: true })[0],
+  { area: 'Shop', kind: 'hypothesis', text: 'Prices round down', for: ['BUG-001', 'BUG-002'], against: [], verdict: 'open' });
 console.log('board ok');

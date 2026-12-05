@@ -187,6 +187,8 @@ export function openStore(file = defaultDbPath(), { host = os.hostname() } = {})
     eventsFor: (node, op) =>
       db.prepare(`SELECT * FROM events WHERE node = ?${op ? ' AND op = ?' : ''} ORDER BY seq`)
         .all(...[node, op].filter(Boolean)).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
+    eventsOf: (project, op) =>
+      db.prepare('SELECT * FROM events WHERE project = ? AND op = ? ORDER BY seq').all(project, op).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
     lastSeq: () => db.prepare('SELECT COALESCE(MAX(seq), 0) s FROM events').get().s,
 
     eventsSince: (seq = 0, limit = 1000) => q.since.all(seq, limit).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
