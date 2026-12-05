@@ -7,12 +7,10 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
-    <a href="#/" class="brand">kotar</a>
-    <nav id="nav"></nav>
-    <span id="status" class="dot" title="connecting">●</span>
-  </header>
+  <button id="menu" class="icon" aria-expanded="false" aria-controls="side" aria-label="Menu">☰</button>
+  <aside id="side" aria-label="Navigation"></aside>
   <main id="app" aria-live="polite"></main>
+  <aside id="panel" role="complementary" aria-label="Task detail" hidden></aside>
   <div id="toast" role="status"></div>
   <script type="module" src="/app.js"></script>
 </body>
