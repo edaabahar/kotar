@@ -268,9 +268,30 @@ const VIEWS = {
       h('h2', {}, 'Last heartbeats'), h('table', {}, list.slice(0, 30).map((s) => h('tr', {}, h('td', {}, s.session), h('td', {}, s.task ?? ''), h('td', {}, s.state), h('td.muted', {}, s.at.slice(5, 16).replace('T', ' '))))));
   },
 
+  // Charts of t.data (timelog's summary(): the numbers report() prints), each with its table; the text stays below.
   async time(p) {
     const t = await get(`/api/p/${p}/time`);
-    return h('div', {}, h('h2', {}, 'Open now'), h('pre', {}, t.now), h('h2', {}, 'Report'), h('pre', {}, t.report.replace(/```mermaid[\s\S]*?```/, '')));
+    const { phases, notes, open, weeks } = t.data;
+    const top = [...phases].sort((a, b) => b.s - a.s).slice(0, 6).map((r) => r.phase);
+    const ph = (phase) => (top.includes(phase) ? `ph-${top.indexOf(phase) + 1}` : 'ph-other');
+    const link = (id) => h('a', { href: `#/${p}/task/${id}` }, id);
+    const slow = [...notes].sort((a, b) => b.total - a.total).slice(0, 10);
+    const used = phases.map((r) => r.phase).filter((x) => slow.some((n) => n.by[x]));
+    return h('div', {},
+      phases.length ? h('div.charts', {},
+        chart('Where the time goes', 'total per phase, share of all time', hbars(phases.map((r) => ({ label: r.phase, text: `${fmt(r.s)} · ${r.share}%`,
+          parts: [{ v: r.s, cls: ph(r.phase), tip: `${r.phase}: ${fmt(r.s)}, ${r.share}%, ${r.notes} notes, average ${fmt(r.avg)}` }] }))),
+        ['Phase', 'Total', 'Share', 'Notes', 'Average'], phases.map((r) => [r.phase, fmt(r.s), `${r.share}%`, r.notes, fmt(r.avg)])),
+        chart('Slowest tasks', `the ${slow.length} longest notes, by phase`, hbars(slow.map((n) => ({ label: n.id, text: fmt(n.total),
+          parts: phases.map((r) => ({ v: n.by[r.phase] ?? 0, cls: ph(r.phase), tip: `${n.id} ${r.phase}: ${fmt(n.by[r.phase] ?? 0)}` })) }))),
+        ['Note', ...used, 'Total'], slow.map((n) => [link(n.id), ...used.map((x) => (n.by[x] ? fmt(n.by[x]) : '')), fmt(n.total)]),
+        legend(used.map((x) => [x, ph(x)]))),
+        weeks.length ? chart('Done per week', 'notes whose last mark is done, by UTC week (from Monday)', columns(weeks.map((w) => ({ label: w.week.slice(5), v: w.done, tip: `week of ${w.week}: ${w.done} done` }))),
+          ['Week', 'Done'], weeks.map((w) => [w.week, w.done])) : null) : h('p.muted', {}, 'No time marks yet.'),
+      h('h2', {}, `Open now ${open.length}`),
+      open.length ? h('table', {}, h('tr', {}, ['Note', 'Phase', 'In it', 'Test so far'].map((x) => h('th', {}, x))),
+        open.map((o) => h('tr', {}, h('td', {}, link(o.id)), h('td', {}, h(`span.sw.${ph(o.phase)}`), ' ', o.phase), h('td', {}, fmt(o.s)), h('td', {}, fmt(o.test))))) : h('p.muted', {}, 'No open notes.'),
+      h('details.text', {}, h('summary', {}, 'Report text'), h('pre', {}, t.now), h('pre', {}, t.report.replace(/```mermaid[\s\S]*?```/, ''))));
   },
 
   graph: (p) => graphView(p),
@@ -348,7 +369,7 @@ async function graphView(p) {
       rerender();
     };
     const nodes = [...search.nodes.values()];
-    parts.push(svgGraph(nodes, search.edges), h('div.row', {}, h('button', { onclick: finish }, 'Close search (teach the graph)')),
+    parts.push(svgGraph(search), h('div.row', {}, h('button', { onclick: finish }, 'Close search (teach the graph)')),
       h('table', {}, nodes.map((n) => h('tr', {},
         h('td', {}, h('label', {}, h('input', { type: 'checkbox', 'aria-label': `useful ${n.label}`, ...(search.useful.has(n.h) && { checked: true }), onchange: (e) => (e.target.checked ? search.useful.add(n.h) : search.useful.delete(n.h)) }), ' useful')),
         h('td', {}, h('span.badge', {}, n.kind), n.kind === 'task' ? h('a', { href: `#/${p}/task/${n.label.split(' ')[0]}` }, n.label) : n.label, n.via ? h('div.muted', {}, `via ${n.via}`) : null),
@@ -356,17 +377,102 @@ async function graphView(p) {
   }
   return h('div', {}, parts);
 }
-function svgGraph(nodes, edges) {
-  const W = 760, H = 320, R = 130;
-  const pos = new Map(nodes.map((n, i) => [n.h, [W / 2 + R * 2.2 * Math.cos((2 * Math.PI * i) / nodes.length), H / 2 + R * Math.sin((2 * Math.PI * i) / nodes.length)]]));
-  const ns = 'http://www.w3.org/2000/svg';
-  const s = (tag, attrs, text) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); if (text) el.textContent = text; return el; };
-  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': 'Search graph' });
-  for (const [a, b] of edges) { const [x1, y1] = pos.get(a), [x2, y2] = pos.get(b); svg.append(s('line', { x1, y1, x2, y2 })); }
+// The graph keeps its node positions on `search.pos`, so a re-render (any live event) draws them where they were.
+function svgGraph(search) {
+  const W = 760, H = 360, nodes = [...search.nodes.values()];
+  layout(nodes, search.edges, (search.pos ??= new Map()), W, H);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'plot graph', role: 'img', 'aria-label': `Search graph: ${nodes.length} nodes` });
+  for (const [a, b] of search.edges) { const [x1, y1] = search.pos.get(a), [x2, y2] = search.pos.get(b); svg.append(s('line', { x1, y1, x2, y2 })); }
   for (const n of nodes) {
-    const [x, y] = pos.get(n.h);
-    svg.append(s('circle', { cx: x, cy: y, r: 6, class: `node k-${n.kind}` }), s('text', { x: x + 9, y: y + 4 }, n.label.slice(0, 34)));
+    const [x, y] = search.pos.get(n.h);
+    svg.append(s('g', {}, s('title', {}, `${n.kind}: ${n.label}`), s('circle', { cx: x, cy: y, r: 6, class: `node k-${n.kind}` }), s('text', { x: x + 10, y: y + 4, class: 'lbl' }, trunc(n.label, 24))));
   }
+  const kinds = [...new Set(nodes.map((n) => n.kind))];
+  return h('figure.chart', {}, svg, legend(kinds.map((k) => [k, `node.k-${k}`])));
+}
+// Bounded force layout: only nodes without a position move; they start on a fixed circle (seeds) or around the node
+// they were expanded from, then 150 steps of repulsion and edge springs with a shrinking step. Labels sit right of
+// each node, so x stops LABEL short of the edge and nodes push apart more sideways than up and down.
+function layout(nodes, edges, pos, W, H) {
+  const fresh = nodes.filter((n) => !pos.has(n.h));
+  if (!fresh.length) return;
+  const PAD = 12, LABEL = 150, from = new Map(edges.map(([a, b]) => [b, a]));
+  const clamp = ([x, y]) => [Math.min(W - LABEL, Math.max(PAD, x)), Math.min(H - PAD, Math.max(PAD, y))];
+  fresh.forEach((n, i) => {
+    const a = (2 * Math.PI * i) / fresh.length, at = pos.get(from.get(n.h));
+    pos.set(n.h, clamp(at ? [at[0] + 60 * Math.cos(a), at[1] + 60 * Math.sin(a)] : [(W - LABEL) / 2 + 200 * Math.cos(a), H / 2 + 130 * Math.sin(a)]));
+  });
+  const K = Math.sqrt(((W - LABEL) * H) / nodes.length) * 0.7;
+  for (let it = 0; it < 150; it++) {
+    const step = 0.1 * K * (1 - it / 150);
+    const force = new Map(fresh.map((n) => [n.h, [0, 0]]));
+    for (const [h1, f] of force) {
+      const [ax, ay] = pos.get(h1);
+      f[0] += (((W - LABEL) / 2 - ax) / 2.5) * 1.5; f[1] += (H / 2 - ay) * 1.5; // gravity: keeps the cloud off the walls
+      for (const n of nodes) {
+        if (n.h === h1) continue;
+        const [bx, by] = pos.get(n.h), dx = (ax - bx) / 2.5, dy = ay - by, d = Math.hypot(dx, dy) || 0.01;
+        f[0] += (dx / d) * ((K * K) / d); f[1] += (dy / d) * ((K * K) / d);
+      }
+    }
+    for (const [a, b] of edges) {
+      const [ax, ay] = pos.get(a), [bx, by] = pos.get(b), pull = Math.hypot(bx - ax, by - ay) / K;
+      const fa = force.get(a), fb = force.get(b); // undefined for a pinned (already placed) node
+      if (fa) { fa[0] += (bx - ax) * pull; fa[1] += (by - ay) * pull; }
+      if (fb) { fb[0] -= (bx - ax) * pull; fb[1] -= (by - ay) * pull; }
+    }
+    for (const [h1, [fx, fy]] of force) {
+      const m = Math.hypot(fx, fy) || 1, [x, y] = pos.get(h1);
+      pos.set(h1, clamp([x + (fx / m) * Math.min(m, step), y + (fy / m) * Math.min(m, step)]));
+    }
+  }
+}
+
+// Charts: SVG through s(), sized by the viewBox (CSS sets width 100%); colours only through classes mapped to tokens.
+const SVG = 'http://www.w3.org/2000/svg';
+function s(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return el;
+}
+const trunc = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+const fmt = (s) => (s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`); // timelog.mjs fmt, as the report prints it
+// A figure: the svg (role img), a caption, an optional legend, and the same values as a table.
+function chart(title, caption, svg, head, rows, legendEl = null) {
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', `${title}: ${caption}`);
+  return h('figure.chart.card', {}, h('figcaption', {}, h('strong', {}, title), h('span.muted', {}, caption)), legendEl, svg,
+    h('details', {}, h('summary', {}, 'Table'), h('table', {}, h('tr', {}, head.map((x) => h('th', {}, x))), rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))));
+}
+const legend = (items) => h('ul.legend', {}, items.map(([name, cls]) => h('li', {}, h(`span.sw.${cls}`), name)));
+// Horizontal bars, one row per item; an item's parts stack left to right. The value label sits after the bar.
+function hbars(items, W = 560, row = 26, L = 92, R = 100) {
+  const max = Math.max(1, ...items.map((it) => it.parts.reduce((a, x) => a + x.v, 0)));
+  const svg = s('svg', { viewBox: `0 0 ${W} ${items.length * row}`, class: 'plot' });
+  items.forEach((it, i) => {
+    const y = i * row;
+    let x = L;
+    svg.append(s('text', { x: L - 8, y: y + row / 2 + 4, 'text-anchor': 'end', class: 'lbl' }, trunc(it.label, 14)));
+    for (const part of it.parts) {
+      const w = ((W - L - R) * part.v) / max;
+      if (w > 0) svg.append(s('rect', { x, y: y + 5, width: w, height: row - 10, rx: 3, class: `seg ${part.cls}` }, s('title', {}, part.tip)));
+      x += w;
+    }
+    svg.append(s('text', { x: x + 6, y: y + row / 2 + 4, class: 'val' }, it.text));
+  });
+  return svg;
+}
+// Columns over time on one baseline; every k-th label so they never collide, the value on each column when they fit.
+function columns(items, W = 560, H = 170, B = 22, T = 18) {
+  const max = Math.max(1, ...items.map((it) => it.v)), bw = W / items.length, every = Math.ceil(items.length / 10);
+  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'plot' }, s('line', { x1: 0, x2: W, y1: H - B, y2: H - B, class: 'axis' }));
+  items.forEach((it, i) => {
+    const hgt = ((H - B - T) * it.v) / max, w = Math.min(44, bw * 0.7), x = i * bw + (bw - w) / 2;
+    if (hgt > 0) svg.append(s('rect', { x, y: H - B - hgt, width: w, height: hgt, rx: 3, class: 'seg one' }, s('title', {}, it.tip)));
+    if (items.length <= 16 || it.v === max) svg.append(s('text', { x: x + w / 2, y: H - B - hgt - 5, 'text-anchor': 'middle', class: 'val' }, it.v));
+    if (i % every === 0) svg.append(s('text', { x: x + w / 2, y: H - 6, 'text-anchor': 'middle', class: 'lbl' }, it.label));
+  });
   return svg;
 }
 
