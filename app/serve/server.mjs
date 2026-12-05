@@ -209,21 +209,12 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
       if (b === 'derived') return derived.get(p)?.d ?? derive(p);
       if (b === 'time') return { report: board.timeReport(p), now: board.timeNow(p) };
       if (b === 'principles') return board.principles(p);
-      if (b === 'graph') return graphOf(p);
       if (b === 'sessions') return sessions(p);
       if (b === 'settings') return store.project(p);
     }
     throw Object.assign(new Error('not found'), { code: 404 });
   }
 
-  // The project graph for the graph view: every node but intents and questions, every edge between them.
-  function graphOf(p) {
-    const ex = store.exportProject(p);
-    const nodes = ex.nodes.filter((n) => !['intent', 'question'].includes(n.kind))
-      .map((n) => ({ id: n.id, kind: n.kind, key: n.key, label: n.props.title ?? n.props.text?.slice(0, 60) ?? n.key, status: n.props.status }));
-    const ids = new Set(nodes.map((n) => n.id));
-    return { nodes, edges: ex.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)) };
-  }
   // Side sessions as their heartbeats tell them: the last one per session.
   function sessions(p) {
     const last = new Map();

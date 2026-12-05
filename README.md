@@ -1,6 +1,6 @@
 # kotar
 
-Claude Code plugin: Obsidian task boards for any project. You say what is wrong or what you want; kotar records it as notes, hands the work to side sessions (parallel worktrees) and merges the results into local `main`. It never pushes. A local app is replacing the Obsidian board (plan: `docs/app-plan.md`): a SQLite store in `~/.kotar/kotar.db`, the `board` MCP server (tasks, plans, step 3 rules, questions, UI requests, time, a steered project graph search) and, next, a live dashboard.
+Claude Code plugin: Obsidian task boards for any project. You say what is wrong or what you want; kotar records it as notes, hands the work to side sessions (parallel worktrees) and merges the results into local `main`. It never pushes. The board can live in the kotar app instead of Obsidian (`Store: db`, the default for new projects; see **The app** below).
 
 | Command | What it does |
 |---|---|
@@ -55,6 +55,17 @@ Rows under `## Checks` in `.claude/kotar.md` (name, `block` or `warn`, file glob
 one level) — by the side session before it reports and by kotar before merging. Past its budget a check is stopped
 and reported `SLOW`. Skipped, timed-out and let-through checks go to `.git/kotar/audit.jsonl`, read only on request.
 
+## The app (`Store: db`)
+
+A local app replaces the Obsidian board (design: `docs/app-plan.md`). Node 22.12+; everything runs with `node --experimental-sqlite --no-warnings`.
+
+- **Store:** one SQLite file, `~/.kotar/kotar.db` (`KOTAR_DB` to move it; keep it out of OneDrive). Every change is an event, so history, the live view and sync all read the same log.
+- **`board` MCP** (started by the plugin): tasks, status changes (the flow and "running needs an approved plan" are enforced), plans, step 3 (`startable`), checkpoint and merge rules, questions, UI requests, time, principles, lessons, review facts, and a steered graph search (`kg_open` / `kg_steer` / `kg_close`: the agent keeps, drops and expands; its feedback reweights the graph).
+- **Dashboard:** `node --experimental-sqlite --no-warnings app/serve/server.mjs`, then http://localhost:4747: projects, board (drag to queue / hold, Start), inbox (answer questions, approve plans), task detail (edit Guidance), sessions (heartbeats), time, graph search, settings. Live over a WebSocket; the server checks heartbeats, git (waiting merges, checkpoint due) and waiting times on its own.
+- **The kotar session follows it:** in a `Store: db` project's main checkout, kotar's hook takes the board's lease, long-polls the daemon and wakes the session with one short message per batch of UI requests, answers, session reports and alerts (held while a turn runs). A second session on the same board only gets a warning.
+- **Move a project over:** `app/store/import.mjs <repo>` (notes, areas, principles, time marks), `app/store/import_graph.mjs <repo>` (files, dependencies, tests, lessons), then `- Store: db` under **Board** in `.claude/kotar.md`. The vault stays as a read-only archive.
+- **Other machines:** `app/sync.mjs <project> --push` (or the dashboard's Sync, or `hourly`) shares the board through `refs/kotar/state` only: no branch, index or worktree sees it. Or serve it: `server.mjs --lan` listens on the network (ngrok in front for remote), and other machines add `http://<host>:4747/mcp` with the token from `~/.kotar/token`; set `KOTAR_SERVER` / `KOTAR_TOKEN` for their kotar hook.
+
 ## Install (once, global)
 ```powershell
 claude plugin marketplace add edaabahar/kotar
@@ -71,4 +82,5 @@ claude plugin install kotar@kotar
 - Checks test: `node skills/kotar/scripts/checks.test.mjs`.
 - Principles test: `node skills/kotar/scripts/principles.test.mjs`.
 - Counter test: `node --experimental-strip-types hooks/count.test.mjs`.
+- App tests: `node --experimental-sqlite --no-warnings <file>` for each `app/**/*.test.mjs`.
 - Bump `version` in `.claude-plugin/plugin.json` for every release.

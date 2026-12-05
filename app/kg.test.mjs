@@ -33,6 +33,14 @@ assert.equal(s.edgesFrom('p:task:BUG-001', 'touches')[0].weight, 1.1);
 assert.equal(s.eventsSince(0, 1e9).at(-1).op, 'kg.search');
 assert.throws(() => kg.steer(o.search, {}), /no search/);
 
+// write-back: a lesson on a file and a link between two tasks
+const o3 = kg.open('p', 'ui/shop_panel.gd');
+const f3 = o3.seeds.find((x) => x.kind === 'file').h;
+const t3 = kg.steer(o3.search, { expand: { [f3]: ['touches<'] } }).frontier.map((x) => x.h);
+assert.equal(kg.close(o3.search, { lesson: { h: f3, text: 'the panel reads prices from the theme' }, link: [{ from: t3[0], to: t3[1], kind: 'relates' }] }).wrote, 2);
+assert.match(kg.open('p', 'theme prices panel').seeds.map((x) => x.label).join('|'), /lesson ui\/shop_panel.gd: the panel reads prices/);
+assert.equal(s.edgesFrom('p:task:BUG-001', 'relates').length + s.edgesFrom('p:task:BUG-002', 'relates').length, 1);
+
 // budget: past it the answer says stop, with the best nodes
 const o2 = kg.open('p', 'shop', { budget: 1 });
 const st3 = kg.steer(o2.search, { expand: { [o2.seeds[0].h]: [] } });

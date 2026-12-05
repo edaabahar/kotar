@@ -4,6 +4,7 @@
 
 const MAX_SEEDS = 8;
 const MAX_FRONTIER = 15;
+const LINKS = ['relates', 'evidence_for', 'evidence_against', 'blocked_by'];
 const words = (s) => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}_./-]{3,}/gu) ?? [];
 
 export function kgService(store) {
@@ -14,6 +15,7 @@ export function kgService(store) {
     const p = n.props;
     if (n.kind === 'task') return `${n.key} ${p.title ?? ''} [${p.status}]`;
     if (n.kind === 'principle') return `${p.kind}: ${String(p.text).slice(0, 90)}`;
+    if (n.kind === 'lesson') return `lesson ${p.file}: ${String(p.text).slice(0, 90)}`;
     return n.key;
   };
   // An edge may point at a node that was never written (an area named before its note exists).
@@ -134,7 +136,9 @@ export function kgService(store) {
     },
 
     // Feedback: edges walked into a useful node gain weight, into an irrelevant one lose it. The outcome is an event.
-    close(sid, { useful = [], irrelevant = [], conclusion = '' } = {}) {
+    // Write-back: `lesson: {h, text}` adds a lesson to a file node; `link: [{from, to, kind}]` adds an edge
+    // (relates, evidence_for, evidence_against, blocked_by) between two handles.
+    close(sid, { useful = [], irrelevant = [], conclusion = '', lesson, link = [] } = {}) {
       const s = session(sid);
       const good = new Set(useful.map((h) => idOf(s, h)).concat([...s.keep]));
       const bad = new Set(irrelevant.map((h) => idOf(s, h)).concat([...s.drop]));
@@ -148,9 +152,22 @@ export function kgService(store) {
           moved++;
         }
         store.record(s.project, null, 'kg.search', { query: s.query, steps: s.steps, useful: [...good], irrelevant: [...bad], conclusion }, { actor: 'kg' });
+        if (lesson) {
+          const file = store.getNode(idOf(s, lesson.h));
+          if (file?.kind !== 'file') throw new Error('a lesson goes on a file node');
+          const n = store.edgesTo(file.id, 'lesson_of').length + 1;
+          const l = store.putNode({ project: s.project, kind: 'lesson', key: `${file.key}#s${Date.now()}`, props: { text: lesson.text, file: file.key, source: 'search', n } }, { actor: 'kg' });
+          store.link(l.id, file.id, 'lesson_of', { actor: 'kg' });
+        }
+        for (const { from, to, kind } of link) {
+          if (!LINKS.includes(kind)) throw new Error(`link kind must be one of ${LINKS.join(', ')}`);
+          const [a, b] = [idOf(s, from), idOf(s, to)];
+          if (!a || !b) throw new Error(`unknown handle ${a ? to : from}`);
+          store.link(a, b, kind, { actor: 'kg' });
+        }
       });
       sessions.delete(sid);
-      return { closed: sid, edgesMoved: moved };
+      return { closed: sid, edgesMoved: moved, wrote: (lesson ? 1 : 0) + link.length };
     },
   };
 }

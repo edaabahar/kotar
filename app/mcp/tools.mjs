@@ -64,6 +64,8 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('time_report', 'The time report as markdown (phase totals, per task, gantt).', PROJECT, [], (a) => board.timeReport(proj(a))),
     tool('principles', "Areas' laws, theories and hypotheses with evidence; status: only hypotheses, with promote?/drop?.",
       { ...PROJECT, areas: arr('Area names; none for all.'), status: { type: 'boolean' } }, [], (a) => board.principles(proj(a), a.areas ?? [], a)),
+    tool('lessons', "Files' lessons, the files that depend on them and the tests that cover them (for a brief, from the db's code graph).",
+      { ...PROJECT, files: arr('Repo paths.') }, ['files'], (a) => board.lessons(proj(a), a.files)),
     tool('review_facts', "Post-merge review facts for a task's branch (minutes vs budget, commits, files outside the plan, flags). Run before merging.",
       { ...PROJECT, ...KEY, branch: str('The side branch.') }, ['key', 'branch'], (a) => board.reviewFacts(proj(a), a.key, a.branch)),
     tool('session_heartbeat', "A side session's sign of life: its state (working, testing, waiting, reporting) and a short note.",
@@ -79,7 +81,8 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('kg_path', 'How two nodes connect (up to 4 edges).', { search: str('Search id.'), from: str('Handle.'), to: str('Handle.') }, ['search', 'from', 'to'],
       (a) => kg.path(a.search, a.from, a.to)),
     tool('kg_close', 'End a search with feedback (useful / irrelevant handles, your conclusion); it reweights the walked edges.',
-      { search: str('Search id.'), useful: arr('Handles.'), irrelevant: arr('Handles.'), conclusion: str('One line.') }, ['search'],
+      { search: str('Search id.'), useful: arr('Handles.'), irrelevant: arr('Handles.'), conclusion: str('One line.'),
+        lesson: obj('Write a lesson on a file: {h: file handle, text}.'), link: arr('Add edges: [{from, to, kind: relates|evidence_for|evidence_against|blocked_by}].', { type: 'object' }) }, ['search'],
       (a) => kg.close(a.search, a)),
   ];
   

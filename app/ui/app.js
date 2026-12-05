@@ -280,7 +280,7 @@ function svgGraph(nodes, edges) {
   const s = (tag, attrs, text) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); if (text) el.textContent = text; return el; };
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': 'Search graph' });
   for (const [a, b] of edges) { const [x1, y1] = pos.get(a), [x2, y2] = pos.get(b); svg.append(s('line', { x1, y1, x2, y2 })); }
-  const color = { task: '#2f6fde', file: '#2c8a4b', area: '#b7791f', principle: '#8a4bc6' };
+  const color = { task: '#2f6fde', file: '#2c8a4b', area: '#b7791f', principle: '#8a4bc6', lesson: '#c63b32' };
   for (const n of nodes) {
     const [x, y] = pos.get(n.h);
     svg.append(s('circle', { cx: x, cy: y, r: 6, fill: color[n.kind] ?? '#888' }), s('text', { x: x + 9, y: y + 4 }, n.label.slice(0, 34)));

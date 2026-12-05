@@ -62,7 +62,11 @@ The board always lives inside the project, in the main checkout (never a worktre
      Fill **Brief** and **Merge** from what the repo shows (CLAUDE.md / AGENTS.md, package scripts, test and
      lint configs); where unsure, leave the `<...>` placeholder.
 4. Commit both: `git add .claude/kotar.md <board folder> && git commit -m "Board: set up" -- .claude/kotar.md <board folder>`.
-5. Tell the user, briefly: where the board is, to open the vault root in Obsidian, which placeholders in
+   With `Store: db` (the template's default) also register the project in the app: `node --experimental-sqlite --no-warnings <this skill's directory>/../../app/store/import.mjs "<main checkout>"`
+   (the board folder stays for free-form docs; tasks live in the app), and when the repo has a **Code graph**,
+   `node --experimental-sqlite --no-warnings <this skill's directory>/../../app/store/import_graph.mjs "<main checkout>"`.
+5. Tell the user, briefly: where the board is (with `Store: db`: the dashboard, `node --experimental-sqlite --no-warnings <this skill's directory>/../../app/serve/server.mjs` then
+   http://localhost:4747; otherwise the vault root in Obsidian), which placeholders in
    `.claude/kotar.md` and in `Bug Board.md` ("Shared files") they should fill. Then continue with the
    request as normal.
 
@@ -97,8 +101,16 @@ are read and written changes:
 - **App requests:** at step 1 and on each watch, `intents_pull`; carry each out (start, hold, queue, answer,
   checkpoint, push) through the steps of this file and close it with `intent_ack` (`done: false` with a note when a
   rule refuses it).
-- **Time, principles, review:** `time_mark`, `time_now`, `time_show`, `time_report` replace `timelog.mjs`;
-  `principles` replaces `principles.mjs`; `review_facts` replaces `review.mjs`.
+- **Time, principles, review, lessons:** `time_mark`, `time_now`, `time_show`, `time_report` replace `timelog.mjs`;
+  `principles` replaces `principles.mjs`; `review_facts` replaces `review.mjs`; `lessons` (a brief's lessons, users
+  and tests of its files) works once the code graph is imported (`app/store/import_graph.mjs`, re-run after
+  `/kotar:index`). Step 5's checkpoint: `checkpoint_due`; what a merge runs by risk: `merge_plan`.
+- **The dashboard and the wake:** `kotar serve` (`app/serve/server.mjs`, http://localhost:4747) shows the board live
+  and takes the user's start, hold, queue, approve and answer clicks. While it runs, kotar's hook in this (main
+  checkout) session holds the board's lease and wakes it with one `kotar: N events ...` message per batch: read
+  `intents_pull` and `inbox`, act, and stop. If the hook says another session manages the board, change nothing
+  and tell the user once. **Sync:** `Sync: manual | hourly | off` in the app's settings; `app/sync.mjs <project>
+  --push` shares the board through `refs/kotar/state` only (never main or a worktree).
 - **Side sessions:** the brief gives the task key and tells them to call `session_heartbeat` (working, testing,
   waiting, reporting) and `time_mark` for their own phases; they never change a status.
 - **Prior art (2b, review, a failing suite):** `kg_open` with the symptom or file, `kg_steer` along `touches`,

@@ -209,6 +209,16 @@ export function boardService(store) {
         });
     },
 
+    // A brief's lessons from the code graph in the db (app/store/import_graph.mjs and kg_close write-backs).
+    lessons(project, files) {
+      return files.map((f) => {
+        const id = nodeId(project, 'file', f);
+        const from = (k) => store.edgesTo(id, k).map((e) => keyOf(e.src));
+        return { file: f, lessons: store.edgesTo(id, 'lesson_of').map((e) => store.getNode(e.src)?.props.text).filter(Boolean),
+          usedBy: from('depends'), tests: from('covers') };
+      }).filter((x) => x.lessons.length || x.usedBy.length || x.tests.length);
+    },
+
     // review.mjs's facts with the plan's files and fields from the db; git runs in the project root.
     reviewFacts(project, key, branch) {
       const t = svc.taskGet(project, key);

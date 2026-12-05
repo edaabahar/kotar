@@ -14,7 +14,7 @@ is not `main`).
    States: `missing` (folder already gone), `merged`, `unmerged`, `dirty`.
 2. Look up the sessions with `list_sessions` (`include_archived: true`, a high `limit`) and match them by `cwd`.
    Never touch a worktree whose session `isRunning`, or one used in the last 3 hours unless the user names it.
-   With a board, read the notes' `branch`/`session`: a note `running`, `queued` or `merge-pending` keeps its worktree.
+   With a board, read the notes' `branch`/`session` (with `Store: db`, the `board` MCP's `board` tool): a note `running`, `queued` or `merge-pending` keeps its worktree.
 3. **Finished** (remove without asking): `missing`; `merged` with no ignored data; and any worktree whose note is
    `done`. Run `remove <paths...>`.
 4. **The rest** (`unmerged`, `dirty`, ignored data): show the user one table (path, state, counts, ignored data,

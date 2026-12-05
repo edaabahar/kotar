@@ -70,3 +70,11 @@ for (const k of ['BUG-001', 'BUG-002']) s.link(`p:task:${k}`, 'p:principle:Shop#
 assert.deepEqual(b.principles('p', ['shop'], { status: true })[0],
   { area: 'Shop', kind: 'hypothesis', text: 'Prices round down', for: ['BUG-001', 'BUG-002'], against: [], verdict: 'open' });
 console.log('board ok');
+
+// lessons, users and tests of a file from the code graph
+s.putNode({ project: 'p', kind: 'file', key: 'ui/main.gd' });
+s.putNode({ project: 'p', kind: 'lesson', key: 'ui/shop.gd#1', props: { text: 'round down', file: 'ui/shop.gd' } });
+s.link('p:lesson:ui/shop.gd#1', 'p:file:ui/shop.gd', 'lesson_of');
+s.link('p:file:ui/main.gd', 'p:file:ui/shop.gd', 'depends');
+assert.deepEqual(b.lessons('p', ['ui/shop.gd', 'none.gd']), [{ file: 'ui/shop.gd', lessons: ['round down'], usedBy: ['ui/main.gd'], tests: [] }]);
+console.log('board lessons ok');
