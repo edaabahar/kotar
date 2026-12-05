@@ -10,6 +10,8 @@ import {
 const BOARD_TOOL = 'mcp__plugin_kotar_board__'
 
 const counts = atom({ plugin: 'kotar', key: 'counts' } as const, null)
+// This session is the board's kotar session; kept in session state so a plugin reload keeps it (and only it).
+const active = atom({ plugin: 'kotar', key: 'active' } as const, false)
 const PANE = 'kotar'
 
 let isOpened = false // the pane opens once per load, so a person's close stays closed
@@ -75,10 +77,14 @@ async function claim($: any): Promise<void> {
     bridge = await connect($).catch(() => null)
   }
   if (!bridge) return
+  const wasActive = await read($, active)
+  // Only a new session claims; a reload of an older one (it has turns) stays as it was.
+  if (!wasActive && (await $.session.turns()) > 0) return
   const r = await api($, bridge, '/api/lease', { project: bridge.project, session: bridge.session }).catch(() => null)
   if (!r?.ok) return // another kotar session is active: this one stays a normal session
   isOrchestrator = true
-  activeNote = activeText(bridge.project)
+  await update($, active, () => true)
+  if (!wasActive) activeNote = activeText(bridge.project)
 }
 
 // Renews the lease while this is the kotar session; a lease held elsewhere becomes `warning` (no wake for it).
@@ -201,6 +207,7 @@ export const register: Register = on => {
       if (!isOrchestrator) {
         bridge ??= await connect($).catch(() => null)
         isOrchestrator = bridge !== null
+        if (isOrchestrator) await update($, active, () => true)
         await lease($)
       }
       const r = await next(e)
