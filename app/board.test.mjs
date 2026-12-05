@@ -1,5 +1,8 @@
 // node --experimental-sqlite --no-warnings app/board.test.mjs
 import assert from 'assert';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { openStore, Conflict } from './store/store.mjs';
 import { boardService } from './board.mjs';
 
@@ -69,6 +72,18 @@ s.putNode({ project: 'p', kind: 'principle', key: 'Shop#1', props: { kind: 'hypo
 for (const k of ['BUG-001', 'BUG-002']) s.link(`p:task:${k}`, 'p:principle:Shop#1', 'evidence_for');
 assert.deepEqual(b.principles('p', ['shop'], { status: true })[0],
   { area: 'Shop', kind: 'hypothesis', text: 'Prices round down', for: ['BUG-001', 'BUG-002'], against: [], verdict: 'open' });
+// `- Sessions: n` in the project's .claude/kotar.md caps how many run at once
+const capRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kotar-cap-'));
+fs.mkdirSync(path.join(capRoot, '.claude'));
+fs.writeFileSync(path.join(capRoot, '.claude', 'kotar.md'), '## Board\n- Sessions: 1\n');
+s.putProject({ id: 'cap', root: capRoot });
+for (const area of ['A', 'B']) {
+  const t = b.taskCreate('cap', { kind: 'bug', title: area, area });
+  b.planSet('cap', t.key, { plan: 'p', tests: 't', size: 'S', risk: 'low', short: 's' });
+  b.planApprove('cap', t.key, { auto: true });
+}
+assert.deepEqual(b.startable('cap').map((r) => r.ok || r.why), [true, '1 sessions run (Sessions: 1)']);
+fs.rmSync(capRoot, { recursive: true });
 console.log('board ok');
 
 // lessons, users and tests of a file from the code graph

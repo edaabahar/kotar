@@ -9,6 +9,7 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 - Commit: `git add <board folder> && git commit -m "Board: <what changed>" -- <board folder>`
 - Store: db  <!-- db: the kotar app's database through the board MCP and the dashboard (kotar serve); vault: notes in the board folder (Obsidian) -->
 - Push: ask  <!-- ask: asked once at the first passing checkpoint, then saved here as yes (push main after every passing checkpoint) or no -->
+- Sessions: 3  <!-- the most side sessions at once; each runs its own tests on this machine, so more make all of them slower -->
 
 ## Brief
 <!-- Items added to every side session's brief -->

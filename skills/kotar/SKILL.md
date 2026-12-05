@@ -15,7 +15,9 @@ Its sections fill in the gaps marked *(config)* below:
 
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
   `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each suite checkpoint (step 5), and
-  `Store` (`vault`, the default, or `db`): where the board lives (**Store: db** below).
+  `Store` (`vault`, the default, or `db`): where the board lives (**Store: db** below), and `Sessions` (a number,
+  optional): the most side sessions that run at once (step 3). Every session runs its own tests on the same machine,
+  so too many make all of them slower; without the line there is no cap.
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
 - **Merge**: the full suite, run on main at a checkpoint over the merges collected since the last one (step 5),
   and what to do when it fails. An optional `Light:` line names fast checks (a build, lint or parse check) run right
@@ -196,7 +198,7 @@ if that ran): "Should I run the board automatically?"
 While any board session runs, the orchestrating session checks them every 5 minutes (a recurring `CronCreate`
 job, started with the first dispatch and deleted when nothing runs), not only when a session reports:
 
-- `list_sessions` (`linked: true`) for each `running` note's `session`, plus `git log main..refs/heads/<branch>`
+- `list_sessions` (`linked: true`) for each `running` note's `session` (`here`: your own, step 4), plus `git log main..refs/heads/<branch>`
   and `git -C <worktree> status --short` for new work.
 - **Stuck** means any of: the session is not running and its last report says it waits on a background run, with no
   new commit or file change for 10 minutes; it is running but its last activity is older than 15 minutes; a test run
@@ -525,11 +527,13 @@ enhancements before experiments, then lowest number. A bug or enhancement can st
   (enhancements usually do: text, styles, settings, an API or a schema). `docs/*` and board overlap never blocks;
 - every resource in its `needs` is free: no `running` note needs it, and no note with an older `waiting` that needs
   it is otherwise ready to start (it would jump the queue);
-- no `running` note is `exclusive`, and no `exclusive` note with an older `waiting` is otherwise ready.
+- no `running` note is `exclusive`, and no `exclusive` note with an older `waiting` is otherwise ready;
+- fewer side sessions run than **Sessions** *(config)*, counting experiments and the ones started in this pass (a
+  group is one session). A note done here (step 4, **Done here**) takes no slot.
 
 Otherwise set `status: queued` (mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> queued) and add the blocking note to `blockedBy` (a resource or an `exclusive` note blocks
-without a `blockedBy` entry). Running experiments never count here: nothing waits for an experiment. An experiment
-needs only an approved **Plan** and its `blockedBy` done; it starts even in the same area or files as running work, because its
+without a `blockedBy` entry). Running experiments never count here, except in the **Sessions** cap: nothing else waits for an experiment. An experiment
+needs only an approved **Plan**, its `blockedBy` done and a free **Sessions** slot; it starts even in the same area or files as running work, because its
 conflicts are its own to resolve.
 
 **Group notes that belong together.** Notes that would otherwise wait on each other only because they share an
@@ -554,6 +558,15 @@ from them. Ignore the board (commit it yourself). If main is dirty with anything
 finishing, leave the notes `queued` and tell the user what is uncommitted; do not commit their work.
 
 ## 4. Dispatch
+
+**Done here, no session.** A note whose plan has `risk: low`, one file in **Files**, *New* `none` in **Tests**, no
+`group` and no `needs` is not dispatched: a session, a worktree and a merge cost more than the change. When step 3
+lets it start, the orchestrating session does it on main (clean, as step 3 checks): set `running` with `session:
+here`, mark `log <ID> develop`, make the change, run the note's *Run* lines and the `Light:` line of **Merge**
+*(config)*. Then `git diff`: it must touch only that file and hold no logic, rename or new reference. If not, or a
+check fails, `git checkout -- <file>`, set the note `normal` and dispatch it as below. Otherwise commit it (the ID
+first in the message) and finish it with step 5 item 4 (`suite: not needed`); there is no review subagent and no
+merge. Do one at a time, between watches, never while a merge is half done.
 
 Re-read the note's **Guidance** right before starting. Load `mcp__ccd_session__start_session` with ToolSearch if needed, then start one session per note (one per group, step 3): `initiation: "user_asked"`, `context: "fresh"`, `use_worktree: true`,
 `source_branch: "main"` (cut from local main, never from `origin/main`; kotar's hook adds it when missing) and `model` from **Models** *(config)*: the note's
