@@ -1,6 +1,6 @@
 # kotar
 
-Claude Code plugin: Obsidian task boards for any project. You say what is wrong or what you want; kotar records it as notes, hands the work to side sessions (parallel worktrees) and merges the results into local `main`. It never pushes.
+Claude Code plugin: Obsidian task boards for any project. You say what is wrong or what you want; kotar records it as notes, hands the work to side sessions (parallel worktrees) and merges the results into local `main`. It never pushes. A local app is replacing the Obsidian board (plan: `docs/app-plan.md`): a SQLite store in `~/.kotar/kotar.db`, the `board` MCP server (tasks, plans, step 3 rules, questions, UI requests, time, a steered project graph search) and, next, a live dashboard.
 
 | Command | What it does |
 |---|---|

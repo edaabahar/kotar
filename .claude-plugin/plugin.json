@@ -1,10 +1,11 @@
 {
   "name": "kotar",
-  "version": "0.29.0",
+  "version": "0.30.0",
   "description": "Obsidian bug, enhancement & experiment boards: record notes, fix in parallel side sessions, merge into local main. Shows a live task counter.",
   "hooks": ["./hooks/hooks.json"],
   "mcpServers": {
-    "code-graph": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/graph/mcp_server.mjs"] }
+    "code-graph": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/graph/mcp_server.mjs"] },
+    "board": { "command": "node", "args": ["--experimental-sqlite", "--no-warnings", "${CLAUDE_PLUGIN_ROOT}/app/mcp/server.mjs"] }
   },
   "types": "./types/index.d.ts"
 }

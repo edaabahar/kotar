@@ -1,0 +1,81 @@
+// kotar's board rules as code (SKILL.md steps 3 and the status flow), pure functions over plain task records:
+// { key, props: { kind, status, priority, area, approved, needs, exclusive, waiting }, blockedBy: [key], files: [path] }
+
+export const STATUSES = ['new', 'queued', 'hold', 'running', 'merge-pending', 'done', 'stuck'];
+
+const FLOW = {
+  new: ['queued', 'running', 'hold', 'stuck', 'done'],
+  queued: ['running', 'hold', 'new', 'stuck', 'done'],
+  hold: ['queued', 'new', 'done'],
+  running: ['merge-pending', 'queued', 'hold', 'stuck', 'done'],
+  'merge-pending': ['done', 'running', 'queued', 'stuck'],
+  stuck: ['queued', 'new', 'running', 'hold', 'done'],
+  done: ['queued'], // a checkpoint revert sends a merged note back
+};
+
+// Why a status change is refused, or null when it is allowed.
+export function transitionError(task, to) {
+  const from = task.props.status;
+  if (!STATUSES.includes(to)) return `unknown status "${to}"`;
+  if (from === to) return null;
+  if (!(FLOW[from] ?? []).includes(to)) return `${task.key}: ${from} → ${to} is not a step of the flow`;
+  if (to === 'running' && !task.props.approved) return `${task.key}: no approved plan (step 2c)`;
+  return null;
+}
+
+const PRIO = { urgent: 0, high: 1, medium: 2, low: 3 };
+const KIND = { bug: 0, enh: 1, exp: 2 };
+const num = (key) => Number(key.split('-')[1]) || 0;
+
+// Board order: priority, then bugs before enhancements before experiments, then the lowest number.
+export const byBoardOrder = (a, b) =>
+  (PRIO[a.props.priority] ?? 2) - (PRIO[b.props.priority] ?? 2) ||
+  (KIND[a.props.kind] ?? 1) - (KIND[b.props.kind] ?? 1) ||
+  num(a.key) - num(b.key);
+
+const overlaps = (a, b) => a === b || a.startsWith(b.replace(/\/?$/, '/')) || b.startsWith(a.replace(/\/?$/, '/'));
+const sharedFile = (fa, fb) => fa.find((x) => fb.some((y) => overlaps(x, y)));
+const isWork = (t) => t.props.kind !== 'exp'; // running experiments never block real work
+
+// Step 3: which new/queued tasks can start now, in order, and why the others wait. Picks are simulated as running,
+// so two ready notes in one area do not both come back startable.
+export function startable(tasks) {
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const running = tasks.filter((t) => t.props.status === 'running');
+  const candidates = tasks.filter((t) => t.props.status === 'new' || t.props.status === 'queued').sort(byBoardOrder);
+  const waitAge = (t) => t.props.waiting || '9999';
+  const out = [];
+  for (const t of candidates) {
+    const why = blockReason(t, byKey, running, candidates, waitAge);
+    out.push({ key: t.key, ok: !why, why: why ?? undefined });
+    if (!why) running.push(t);
+  }
+  return out;
+}
+
+const blockersDone = (t, byKey) => (t.blockedBy ?? []).every((k) => byKey.get(k)?.props.status === 'done');
+
+function blockReason(t, byKey, running, candidates, waitAge) {
+  if (!t.props.approved) return 'plan not approved';
+  const open = (t.blockedBy ?? []).filter((k) => byKey.get(k)?.props.status !== 'done');
+  if (!blockersDone(t, byKey)) return `blocked by ${open.join(', ')}`;
+  if (!isWork(t)) return null; // an experiment needs only its plan and blockers
+  const work = running.filter(isWork);
+  const sameArea = work.find((r) => t.props.area && r.props.area === t.props.area);
+  if (sameArea) return `${sameArea.key} runs in area ${t.props.area}`;
+  for (const r of work) {
+    const f = sharedFile(t.files ?? [], r.files ?? []);
+    if (f) return `${r.key} changes ${f}`;
+  }
+  if (running.some((r) => r.props.exclusive)) return `${running.find((r) => r.props.exclusive).key} runs alone`;
+  if (t.props.exclusive && running.length) return `runs alone; ${running.length} running`;
+  for (const need of [].concat(t.props.needs ?? [])) {
+    const holder = running.find((r) => [].concat(r.props.needs ?? []).includes(need));
+    if (holder) return `${holder.key} holds ${need}`;
+    // the oldest waiting note that is otherwise ready goes first, whatever the priority
+    const older = candidates.find((c) => c !== t && waitAge(c) < waitAge(t) && c.props.approved && blockersDone(c, byKey) &&
+      [].concat(c.props.needs ?? []).includes(need));
+    if (older) return `${older.key} waits longer for ${need}`;
+  }
+  return null;
+}

@@ -180,6 +180,15 @@ export function openStore(file = defaultDbPath(), { host = os.hostname() } = {})
     edgesFrom: (id, kind) => q.from.all(id).map(edge).filter((e) => !kind || e.kind === kind),
     edgesTo: (id, kind) => q.to.all(id).map(edge).filter((e) => !kind || e.kind === kind),
 
+    // A fact that is not node state (a time mark, a heartbeat, a search's feedback): an event only.
+    record: (project, node, op, patch = {}, { actor = 'kotar' } = {}) => {
+      log(actor, project, node, op, patch);
+    },
+    eventsFor: (node, op) =>
+      db.prepare(`SELECT * FROM events WHERE node = ?${op ? ' AND op = ?' : ''} ORDER BY seq`)
+        .all(...[node, op].filter(Boolean)).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
+    lastSeq: () => db.prepare('SELECT COALESCE(MAX(seq), 0) s FROM events').get().s,
+
     eventsSince: (seq = 0, limit = 1000) => q.since.all(seq, limit).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
 
     // The whole project as plain data: the repo export and the sync format.

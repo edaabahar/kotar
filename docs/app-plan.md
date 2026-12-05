@@ -5,7 +5,7 @@ Claude sessions read and write through, a live dashboard, and a project knowledg
 Free-form docs (architecture notes, palettes, attachments) stay as markdown in each repo; only the structured board
 state, time, tests, lessons, principles and the code graph move.
 
-Status: F0 done (desk checks; the wake test is in F5). F1 done: store, vault importer, Pixy (168 tasks) and DogHotel (384) imported into ~/.kotar/kotar.db, re-import idempotent. Time log import moves to F3, ref export to F7.5. Next: F2.
+Status: F0 and F1 done; F2 done (rules.mjs, board.mjs, kg.mjs, the `board` MCP server registered in the plugin; `checkpoint_due` and `merge_plan` move to F3.5 since they read git; tests pass, checked on the imported Pixy and DogHotel data). Next: F3 (SKILL.md on MCP). F3 note: notes written before `approved:` existed (most of Pixy's open ones) count as not approved; the migration decides whether an existing Plan counts as approved.
 
 ## Why
 
@@ -161,7 +161,7 @@ Stack: served by the daemon, no build step (ES modules + Preact from a vendored 
 |---|---|---|---|
 | F0 | Decisions + desk checks: `node:sqlite` on 22.12 (flag), mod network (`$.http.fetch` yes, WebSocket no), wake via `$.session.send` (live test in F5) | 0.5 d | done |
 | F1 | Store: schema, `store.mjs` (tx, ver, events), vault importer (TR/EN), round trip on Pixy and DogHotel, JSON export | 2-3 d | done |
-| F2 | MCP: board tools, rules (`startable`, transitions, risk, checkpoint), `kg_open/steer/close` skeleton, tests | 3 d | |
+| F2 | MCP: board tools, rules (`startable`, transitions, risk, checkpoint), `kg_open/steer/close` skeleton, tests | 3 d | done |
 | F3 | Skill migration: SKILL.md uses MCP; `board_lists`, `timelog`, `review`, `principles` read the db; `Store: vault \| db` for the transition | 2-3 d | |
 | F3.5 | Live core: daemon, WebSocket, events tail, rules engine, periodic checks, versions, reconnect | 2 d | |
 | F4 | Dashboard v1: Projects, Inbox, Board actions, Task detail | 3-4 d | |
@@ -190,5 +190,11 @@ app/
   store/vault.mjs       parse a vault note / area (TR + EN)
   store/import.mjs      CLI: import a project's vault into the db (--dry-run)
   store/*.test.mjs      node --experimental-sqlite --no-warnings <file>
-  mcp/ (F2)  serve/ (F3.5)  ui/ (F4)
+  rules.mjs             step 3 and the status flow, pure
+  board.mjs             the board service (MCP now, daemon and UI later)
+  kg.mjs                steered graph search with feedback weights
+  mcp/server.mjs        the `board` MCP server (plugin mcpServers)
+  serve/ (F3.5)  ui/ (F4)
+
+Tests: `node --experimental-sqlite --no-warnings <file>` for every `app/**/*.test.mjs`.
 ```

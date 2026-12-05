@@ -1,0 +1,63 @@
+// node --experimental-sqlite --no-warnings app/board.test.mjs
+import assert from 'assert';
+import { openStore, Conflict } from './store/store.mjs';
+import { boardService } from './board.mjs';
+
+const s = openStore(':memory:', { host: 'test' });
+s.putProject({ id: 'p', root: 'C:/Repos/proj' });
+const b = boardService(s);
+
+assert.equal(b.resolveProject('p'), 'p');
+assert.equal(b.resolveProject('C:\\Repos\\proj\\.claude\\worktrees\\x\\src'), 'p');
+assert.throws(() => b.resolveProject('C:/elsewhere'), /no kotar project/);
+
+const a = b.taskCreate('p', { kind: 'bug', title: 'Price wrong', area: 'Shop', files: ['ui/shop.gd'] });
+const c = b.taskCreate('p', { kind: 'bug', title: 'Second', area: 'Shop', blockedBy: [a.key] });
+assert.equal(a.key, 'BUG-001');
+assert.equal(c.key, 'BUG-002');
+assert.deepEqual(b.taskGet('p', 'BUG-002').blockedBy, ['BUG-001']);
+assert.deepEqual(b.taskGet('p', 'BUG-001').blocks, ['BUG-002']);
+
+// status only through transitions; running needs an approved plan
+assert.throws(() => b.taskUpdate('p', a.key, { status: 'done' }), /task_transition/);
+assert.throws(() => b.transition('p', a.key, 'running'), /approved/);
+assert.throws(() => b.planApprove('p', a.key), /no plan/);
+b.planSet('p', a.key, { plan: 'Fix format()', tests: 'Run: x', size: 'S', risk: 'low', short: 'Intent: ...' });
+assert.equal(b.inbox('p').plans[0].key, a.key);
+b.planApprove('p', a.key, { auto: true });
+assert.match(b.taskGet('p', a.key).props.approved, /\(auto\)$/);
+assert.equal(b.inbox('p').plans.length, 0);
+
+assert.deepEqual(b.startable('p').map((r) => [r.key, r.ok]), [['BUG-001', true], ['BUG-002', false]]);
+b.transition('p', a.key, 'running', { fields: { session: 'local_1' } });
+assert.equal(b.board('p', { status: 'running' })[0].session, 'local_1');
+
+// a new plan clears the approval
+b.planSet('p', a.key, { plan: 'Fix format() v2' });
+assert.equal(b.taskGet('p', a.key).props.approved, undefined);
+
+// stale version is refused
+const v = b.taskGet('p', a.key).ver;
+b.taskUpdate('p', a.key, { priority: 'high' }, { ver: v });
+assert.throws(() => b.taskUpdate('p', a.key, { priority: 'low' }, { ver: v }), Conflict);
+b.taskUpdate('p', a.key, { sections: { Guidance: 'use the theme' } });
+assert.equal(b.taskGet('p', a.key).props.sections.Plan, 'Fix format() v2'); // sections merge
+
+// questions and intents
+const q = b.questionAsk('p', { task: a.key, text: 'Keep old price?', options: [{ label: 'Yes' }, { label: 'No' }] });
+assert.equal(b.inbox('p').questions[0].id, q.id);
+b.questionAnswer('p', q.id, 'Yes');
+assert.equal(b.inbox('p').questions.length, 0);
+const i = b.intentAdd('p', { op: 'hold', task: c.key });
+assert.deepEqual(b.intentsPull('p').map((x) => x.id), [i.id]);
+b.intentAck('p', i.id);
+assert.equal(b.intentsPull('p').length, 0);
+
+// time marks are events, not state
+b.timeMark('p', a.key, 'test');
+const marks = s.eventsFor('p:task:BUG-001', 'time.mark').map((e) => e.patch.phase);
+assert.deepEqual(marks, ['plan', 'develop', 'plan', 'test']);
+b.heartbeat('p', { session: 'local_1', task: a.key, state: 'testing' });
+assert.equal(s.eventsFor('p:task:BUG-001', 'session.heartbeat').length, 1);
+assert.deepEqual(b.projects()[0].counts, { running: 1, new: 1 });
+console.log('board ok');
