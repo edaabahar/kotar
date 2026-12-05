@@ -4,7 +4,7 @@ import path from 'path';
 import { nodeId } from './store/store.mjs';
 import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan } from './rules.mjs';
 import { mergeState } from './git.mjs';
-import { spans, show, now as timeNow, report } from '../skills/kotar/scripts/timelog.mjs';
+import { spans, show, now as timeNow, report, summary } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
 import { facts } from '../skills/kotar/scripts/review.mjs';
 
@@ -195,6 +195,7 @@ export function boardService(store) {
     timeNow: (project) => timeNow(svc.marks(project)) || 'No open notes.',
     timeShow: (project, key) => show(spans(svc.marks(project)), key),
     timeReport: (project) => report(spans(svc.marks(project))),
+    timeData: (project) => summary(svc.marks(project)), // the same numbers as the report, for the dashboard charts
 
     // An area's laws, theories and hypotheses (all areas when none named); evidence comes from the graph.
     principles(project, areas = [], { status = false } = {}) {

@@ -210,7 +210,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
       if (b === 'inbox') return board.inbox(p);
       if (b === 'startable') return board.startable(p);
       if (b === 'derived') return derive(p);
-      if (b === 'time') return { report: board.timeReport(p), now: board.timeNow(p) };
+      if (b === 'time') return { report: board.timeReport(p), now: board.timeNow(p), data: board.timeData(p) };
       if (b === 'principles') return board.principles(p);
       if (b === 'sessions') return sessions(p);
       if (b === 'settings') return store.project(p);

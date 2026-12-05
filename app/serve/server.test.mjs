@@ -67,6 +67,10 @@ const woke = await waiting;
 assert.equal(woke.events.length, 1);
 assert.match(woke.events[0].line, /UI asks start BUG-001/);
 assert.equal((await get(`/api/wait?project=p&since=${woke.seq}&timeout=50`)).events.length, 0);
+// /time carries the report's numbers as data for the dashboard charts
+const time = await get('/api/p/p/time');
+assert.ok(time.data.phases.some((r) => r.phase === 'test'));
+assert.equal(time.data.open[0].id, 'BUG-001');
 
 // the New task popup: the user's words ride in the wake line
 const reported = get(`/api/wait?project=p&since=${woke.seq}&timeout=5000`);

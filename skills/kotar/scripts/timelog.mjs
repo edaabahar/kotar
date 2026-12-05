@@ -48,36 +48,75 @@ export function show(sp, id) {
   return [...Object.entries(t).map(([p, s]) => `- ${p}: ${fmt(s)}`), `- total: ${fmt(all)}`].join('\n');
 }
 
-// One line per note still open: "<ID> <phase> <s in it> test <s of all test phases>".
-export function now(marks, at = Date.now()) {
+// Each note's last mark (the latest `at`; a tie goes to the later line).
+const lastMarks = (marks) => {
   const last = {};
   for (const m of marks) if (!last[m.id] || Date.parse(m.at) >= Date.parse(last[m.id].at)) last[m.id] = m;
-  const sp = spans(marks, at);
+  return last;
+};
+// Notes still open: the phase they are in, its seconds, and the seconds of all their test phases.
+const openNotes = (marks, sp) => {
+  const last = lastMarks(marks);
   return Object.keys(last).filter((id) => last[id].phase !== 'done').sort().map((id) => {
-    const cur = sp[id].at(-1), test = sp[id].filter((x) => x.phase === 'test').reduce((a, x) => a + x.s, 0);
-    return `${id} ${cur.phase} ${cur.s} test ${test}`;
-  }).join('\n');
+    const cur = sp[id].at(-1);
+    return { id, phase: cur.phase, s: cur.s, test: sp[id].filter((x) => x.phase === 'test').reduce((a, x) => a + x.s, 0) };
+  });
+};
+
+// One line per note still open: "<ID> <phase> <s in it> test <s of all test phases>".
+export function now(marks, at = Date.now()) {
+  return openNotes(marks, spans(marks, at)).map((o) => `${o.id} ${o.phase} ${o.s} test ${o.test}`).join('\n');
+}
+
+// The numbers behind report()'s two tables: phase totals (first-seen order) and each note's seconds per phase.
+function tables(sp) {
+  const ids = Object.keys(sp).filter((id) => sp[id].length).sort();
+  const order = [...new Set(ids.flatMap((id) => sp[id].map((x) => x.phase)))];
+  const all = ids.flatMap((id) => sp[id]), t = totals(all), sum = all.reduce((a, x) => a + x.s, 0) || 1;
+  const phases = order.map((phase) => {
+    const notes = ids.filter((id) => sp[id].some((x) => x.phase === phase)).length;
+    return { phase, s: t[phase], share: Math.round((100 * t[phase]) / sum), notes, avg: Math.round(t[phase] / notes) };
+  });
+  const notes = ids.map((id) => ({ id, by: totals(sp[id]), total: sp[id].reduce((a, x) => a + x.s, 0), end: sp[id].at(-1).to }));
+  return { phases, notes };
+}
+
+// Monday (UTC) of the week a time falls in, as YYYY-MM-DD.
+const monday = (ms) => {
+  const d = new Date(ms);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+};
+
+// Structured numbers for charts, from the same helpers as report() and now(): phases, notes, open, and done notes per
+// UTC week (a note counts once, in the week of its last mark when that mark is `done`; empty weeks between count 0).
+export function summary(marks, at = Date.now()) {
+  const sp = spans(marks, at);
+  const { phases, notes } = tables(sp);
+  const count = {};
+  for (const m of Object.values(lastMarks(marks))) {
+    if (m.phase !== 'done' || Number.isNaN(Date.parse(m.at))) continue; // a broken time must not sink the whole report
+    const w = monday(Date.parse(m.at));
+    count[w] = (count[w] ?? 0) + 1;
+  }
+  const keys = Object.keys(count).sort(), weeks = [];
+  for (let w = keys[0]; w && w <= keys.at(-1); w = monday(Date.parse(w) + 7 * 864e5)) weeks.push({ week: w, done: count[w] ?? 0 });
+  return { phases, notes, open: openNotes(marks, sp), weeks };
 }
 
 export function report(sp, now = new Date()) {
-  const ids = Object.keys(sp).filter((id) => sp[id].length).sort();
-  const phases = [...new Set(ids.flatMap((id) => sp[id].map((x) => x.phase)))];
-  const all = ids.flatMap((id) => sp[id]), t = totals(all), sum = all.reduce((a, x) => a + x.s, 0) || 1;
+  const { phases, notes } = tables(sp);
+  const ids = notes.map((n) => n.id);
   const lines = [
     '# Time Report', '',
     `Rebuilt by kotar (\`timelog.mjs report\`) at ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC; do not edit by hand.`, '',
     '## Where the time goes', '',
     '| Phase | Total | Share | Notes | Average |', '|---|---|---|---|---|',
-    ...phases.map((p) => {
-      const n = ids.filter((id) => sp[id].some((x) => x.phase === p)).length;
-      return `| ${p} | ${fmt(t[p])} | ${Math.round((100 * t[p]) / sum)}% | ${n} | ${fmt(Math.round(t[p] / n))} |`;
-    }),
+    ...phases.map((r) => `| ${r.phase} | ${fmt(r.s)} | ${r.share}% | ${r.notes} | ${fmt(r.avg)} |`),
     '', '## Per note', '',
-    `| Note | ${phases.join(' | ')} | Total |`, `|---|${phases.map(() => '---|').join('')}---|`,
-    ...ids.map((id) => {
-      const nt = totals(sp[id]);
-      return `| [[${id}]] | ${phases.map((p) => (nt[p] ? fmt(nt[p]) : '')).join(' | ')} | ${fmt(sp[id].reduce((a, x) => a + x.s, 0))} |`;
-    }),
+    `| Note | ${phases.map((r) => r.phase).join(' | ')} | Total |`, `|---|${phases.map(() => '---|').join('')}---|`,
+    ...notes.map((n) => `| [[${n.id}]] | ${phases.map((r) => (n.by[r.phase] ? fmt(n.by[r.phase]) : '')).join(' | ')} | ${fmt(n.total)} |`),
     '', '## Timeline (last 10 notes)', '', '```mermaid', 'gantt', '  dateFormat x', '  axisFormat %m-%d %H:%M',
   ];
   const recent = ids.sort((a, b) => sp[b].at(-1).to - sp[a].at(-1).to).slice(0, 10);
