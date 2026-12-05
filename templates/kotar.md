@@ -18,6 +18,8 @@ This file is the project's `.claude/kotar.md`. `/kotar` reads it first.
 ## Merge
 <!-- Checks to run on main after a merge; if one fails the merge is undone -->
 - `<test command>`
+<!-- Light: `<fast check>` : run instead of the suite when every change in the batch is risk: low
+     (text, an asset swapped in place, docs, a data value no code branches on). Without it, only their own tests run. -->
 
 ## Checks
 <!-- Optional micro checks on the changed files and the files that use them (code graph, one level). Mode: block

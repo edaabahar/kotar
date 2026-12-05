@@ -16,7 +16,9 @@ Its sections fill in the gaps marked *(config)* below:
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
   `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each merge.
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
-- **Merge**: checks to run on main once per merge batch (step 5), and what to do when they fail.
+- **Merge**: checks to run on main once per merge batch (step 5), and what to do when they fail. An optional
+  `Light:` line names the fast checks (a build, lint or parse check) that replace them when every change in the batch
+  is `risk: low`; without one, a low batch runs only its notes' *Run* lines.
 - **Known stalls**: known stalls (sign → fix), used by step 0b.
 - **Enhancement checks**: the five checks and their reference files, plus extra warning-only checks.
 - **Code graph** (optional): `Languages` turns on kotar's built-in graph (the `code-graph` MCP tools; per-file notes
@@ -229,6 +231,7 @@ exclusive: false
 waiting:
 approved:
 model:
+risk:
 group: []
 ---
 # BUG-NNN Short title
@@ -277,6 +280,7 @@ exclusive: false
 waiting:
 approved:
 model:
+risk:
 group: []
 ---
 # ENH-NNN Short title
@@ -333,6 +337,7 @@ exclusive: false
 waiting:
 approved:
 model:
+risk:
 group: []
 ---
 # EXP-NNN Short title
@@ -412,7 +417,15 @@ Mark the start: `node <this skill's directory>/scripts/timelog.mjs` log <ID> pla
      **Resources** *(config)*: a tool or editor, a device, a port, a GPU, a shared server or database);
      `exclusive: true` when it must run alone (a heavy build, a full test run or a benchmark other work would slow or
      disturb, or the user says so);
-   - `size`: `S` (one place, under ~20 min), `M` (a few files, ~1 h), `L` (cross-cutting, ~2 h).
+   - `risk`: how much of the project the change can break, which decides how much of the suite the merge runs:
+     - `low`: a content-only change that cannot break anything on its own: text, strings or translations, an image,
+       sound or other asset swapped in place (same name, format and size class), docs, comments, a value in data or
+       config that no code branches on. Its files have no dependents beyond the one place that shows them (graph CLI
+       `impact <file>`, or a Grep for the file name or key: at most 2 references) and none is a shared file of the
+       conflict rule. No logic, no new file other code must find, no rename, no schema or save-format change;
+     - `high`: a schema, save format, build or engine setting, a shared file of the conflict rule, or a file with many
+       dependents (more than ~15 in `impact`);
+     - `normal`: everything else. When unsure between two, take the higher;
      An `L` is split into several notes chained with `blockedBy`, each `S` or `M`, unless it cannot be split (say why).
 3. **Principles.** Run `principles.mjs` for the note's area. The *Approach* must keep every law and follow the
    theories that apply; name them in the plan (one line: which ones bind this work). A deviation from a theory is
@@ -434,7 +447,7 @@ Will do:
 Will change:
 - `<path>`: <what changes>
 Not touching: <paths or behaviour kept as is>
-Tests: run <...>; new <...>; budget <s>
+Tests: run <...>; new <...>; budget <s>; risk <low|normal|high>
 Follows: <the pattern, house component or principle it reuses>
 ```
 
@@ -575,9 +588,15 @@ keep it `merge-pending` with `Review: passed` in **Result**; land the batch (ste
 - nothing else is `running` that could join (no bug or enhancement session still working);
 - a `new` or `queued` note waits on a batch member (`blockedBy`, the same `area` or files): it needs it on main;
 - the oldest reviewed branch has waited 30 minutes, or the batch holds 4 branches;
-- a member must land alone: **Hard** was used for it, it changes a schema, save format or the shared files of the
-  conflict rule, or it had `retries` (then land it first, alone, and batch the rest after).
+- a member must land alone: it is `risk: high`, **Hard** was used for it, or it had `retries` (then land it first,
+  alone, and batch the rest after).
 Branches in one batch are compatible by construction (step 3 never runs two in the same area or files at once).
+
+**Risk decides the suite.** The full **Merge** suite is for changes that can break something beyond themselves. A
+batch whose members are all `risk: low` (confirmed by the review: the diff touches only the planned files and holds
+no logic, rename or new reference; if not, the note becomes `normal`) runs only the `Light:` checks of **Merge**, or
+without them the members' *Run* lines on main. A `low` branch also lands as soon as it is reviewed, without waiting
+for a batch. One `normal` member makes the whole batch run the full suite; a `high` member lands alone with it.
 
 1. Set `merge-pending` and mark `node <this skill's directory>/scripts/timelog.mjs` log <ID> review. Run `node <this skill's directory>/scripts/review.mjs "<note>" <branch>` from the main checkout
    (before merging) and keep its output for step 4. With **Checks** rows, also run `node <this skill's directory>/scripts/checks.mjs --note <ID>`
@@ -595,7 +614,7 @@ Branches in one batch are compatible by construction (step 3 never runs two in t
    deviates from without the reason the plan or report gives is a **Warning**.
 2. Mark `log <ID> merge` for each member. Keep `git rev-parse HEAD` as the batch base, then on main, one branch after
    the other: `git merge --no-ff refs/heads/<branch>`. Resolve `docs/*` and plan/notes-file conflicts yourself. For a code conflict, abort and send it back to the session to rebase on main. A bug or enhancement never waits on, rebases for or is checked against an experiment branch.
-3. Run every check in **Merge** *(config)* once, on the whole batch. If one fails: find the member it belongs to (the
+3. Run every check in **Merge** *(config)* once, on the whole batch (an all-`low` batch: the light checks, above). If one fails: find the member it belongs to (the
    failing test or file is in its diff), `git reset --hard <batch base>` (only your own merges, which you just made),
    re-merge the other members and run the checks again; the failing member gets 1 more `retries` and the failure goes
    back to its session. When the failure belongs to no single member, land them one at a time instead, checks after
