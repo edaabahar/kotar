@@ -36,3 +36,19 @@ export const planReminder = (callsSinceUpdate: number): string | undefined =>
 
 // A kotar side session: its cwd is a worktree under .claude/worktrees/ of a repo with .claude/kotar.md.
 export const isWorktree = (cwd: string): boolean => /[\\/]\.claude[\\/]worktrees[\\/]/.test(cwd)
+
+// The bridge to `kotar serve` (app/serve): the orchestrator session of a `Store: db` board follows the daemon.
+export const usesDb = (config: string): boolean => /^[\s-]*Store:\s*db\b/m.test(config)
+export const WAKE_DEBOUNCE_MS = 3000
+export const LEASE_EVERY_MS = 20000
+const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+export const projectFor = (projects: { id: string; root: string | null }[], cwd: string): string | undefined =>
+  projects.find(p => p.root && norm(p.root) === norm(cwd))?.id
+// One short message per batch; the details come from the board MCP.
+export const wakeText = (events: { seq: number; line: string }[]): string =>
+  `kotar: ${events.length} event${events.length === 1 ? '' : 's'} (#${events[0].seq}` +
+  `${events.length > 1 ? `–#${events[events.length - 1].seq}` : ''}): ${events.map(e => e.line).join('; ')}. ` +
+  'Read what you need with the board MCP (inbox, intents_pull, board), act on it by the kotar skill, then stop.'
+export const leaseWarning = (holder: { host: string; age: number }): string =>
+  `kotar: this board is managed by another kotar session on ${holder.host} (seen ${Math.round(holder.age / 1000)} s ago). ` +
+  'Do not start, merge or change statuses from this session; tell the user once.'

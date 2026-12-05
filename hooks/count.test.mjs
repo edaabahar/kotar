@@ -1,6 +1,6 @@
 // node --experimental-strip-types hooks/count.test.mjs
 import assert from 'assert'
-import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree } from './count.ts'
+import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning } from './count.ts'
 assert.deepEqual(tally(['new', 'queued', 'running', 'merge-pending', 'done', 'done', 'stuck', 'x']), { waiting: 2, active: 2, done: 2, stuck: 1 })
 assert.equal(statusOf('---\nstatus: merge-pending\n---\n'), 'merge-pending')
 assert.equal(statusOf('no frontmatter'), undefined)
@@ -15,4 +15,11 @@ assert.match(planReminder(PLAN_LAG), /advance/)
 assert.equal(isWorktree(['C:', 'r', '.claude', 'worktrees', 'x'].join(String.fromCharCode(92))), true)
 assert.equal(isWorktree('/r/.claude/worktrees/x'), true)
 assert.equal(isWorktree('C:/r'), false)
+assert.equal(usesDb('## Board\n- Store: db  <!-- x -->\n'), true)
+assert.equal(usesDb('- Store: vault\n'), false)
+assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A/' }, { id: 'b', root: null }], 'c:/repos/a'), 'a')
+assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A' }], 'C:/Repos/AB'), undefined)
+assert.equal(wakeText([{ seq: 4, line: 'UI asks start BUG-1' }]).startsWith('kotar: 1 event (#4): UI asks start BUG-1. '), true)
+assert.match(wakeText([{ seq: 4, line: 'a' }, { seq: 9, line: 'b' }]), /^kotar: 2 events \(#4–#9\): a; b\./)
+assert.match(leaseWarning({ host: 'desk', age: 20400 }), /on desk \(seen 20 s ago\)/)
 console.log('count ok')
