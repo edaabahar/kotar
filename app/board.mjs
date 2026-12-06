@@ -2,7 +2,7 @@
 // so it is an event; every rule comes from rules.mjs.
 import path from 'path';
 import { nodeId } from './store/store.mjs';
-import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan, SUB_KINDS, retryBudget } from './rules.mjs';
+import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan, SUB_KINDS, retryBudget, CLAIM_ROLES, silent } from './rules.mjs';
 import { mergeState } from './git.mjs';
 import { spans, show, now as timeNow, report, summary } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
@@ -10,6 +10,7 @@ import { facts } from '../skills/kotar/scripts/review.mjs';
 
 const PREFIX = { bug: 'BUG', enh: 'ENH', exp: 'EXP' };
 const now = () => new Date().toISOString();
+const msOf = (t) => (typeof t === 'number' ? t : t instanceof Date ? t.getTime() : Date.parse(t));
 
 export function boardService(store) {
   const tid = (project, key) => nodeId(project, 'task', key);
@@ -31,11 +32,22 @@ export function boardService(store) {
   });
   const subtasksOf = (id) => store.edgesTo(id, 'subtask_of').map((e) => store.getNode(e.src)).filter(Boolean)
     .map((c) => ({ key: c.key, status: c.props.status }));
-  const brief = (n) => {
+  // Claims and the land lock: liveness is the later of `since` and the holder's last session.heartbeat event.
+  const silenceMin = (project) => store.project(project)?.config?.claimSilenceMin ?? 10;
+  const beatOf = (project, h) => {
+    const last = store.lastHeartbeat(project, h.session);
+    return last && last > h.since ? last : h.since;
+  };
+  const claimView = (project, h) => (h?.session ? { ...h, heartbeat: beatOf(project, h) } : null);
+  const isSilent = (project, h, nowMs) => silent(h.since, store.lastHeartbeat(project, h.session), nowMs, silenceMin(project));
+  const silentMin = (project, h, nowMs) => Math.floor((nowMs - Date.parse(beatOf(project, h))) / 60000);
+  const lockId = (project) => nodeId(project, 'lock', 'land');
+  const brief = (n, project = n.project) => {
     const p = n.props;
     return { key: n.key, ver: n.ver, kind: p.kind, status: p.status, priority: p.priority, area: p.area, title: p.title,
       ...(p.size && { size: p.size }), ...(p.risk && { risk: p.risk }), ...(p.session && { session: p.session }),
-      ...(p.parent && { parent: p.parent }), ...(p.sub && { sub: p.sub }), ...(p.stuck && { stuck: p.stuck }) };
+      ...(p.parent && { parent: p.parent }), ...(p.sub && { sub: p.sub }), ...(p.stuck && { stuck: p.stuck }),
+      ...(p.claim && { claim: claimView(project, p.claim) }) };
   };
   // A key's number; a subtask key (BUG-001.2) is not a top-level number.
   const topNum = (key) => (/^[A-Z]+-\d+$/.test(key) ? Number(key.split('-')[1]) : 0);
@@ -65,14 +77,14 @@ export function boardService(store) {
       return store.nodes(project, 'task')
         .filter((n) => (want ? want.includes(n.props.status) : all || n.props.status !== 'done'))
         .filter((n) => (!area || n.props.area === area) && (!kind || n.props.kind === kind))
-        .map(record).sort(byBoardOrder).map((r) => brief({ key: r.key, ver: r.ver, props: r.props }));
+        .map(record).sort(byBoardOrder).map((r) => brief({ key: r.key, ver: r.ver, props: r.props }, project));
     },
 
     taskGet(project, key) {
       const n = task(project, key);
       const out = (k) => store.edgesFrom(n.id, k).map((e) => keyOf(e.dst));
       return { ...record(n), group: out('grouped_with'), relates: out('relates'),
-        blocks: store.edgesTo(n.id, 'blocked_by').map((e) => keyOf(e.src)) };
+        blocks: store.edgesTo(n.id, 'blocked_by').map((e) => keyOf(e.src)), claim: claimView(project, n.props.claim) };
     },
 
     // A task (kind bug, enh or exp), or with `parent` a subtask of it (kind replan, fix, report or question):
@@ -272,6 +284,98 @@ export function boardService(store) {
       const t = svc.taskGet(project, key);
       const p = t.props;
       return facts({ planned: t.files, size: p.size, started: p.started, nudges: p.nudges, retries: p.retries, branch, repo: store.project(project).root });
+    },
+
+    // A task's claim {session, role, since}. Refused while another session holds a live claim (a silent one is taken
+    // over and its release recorded); the same session may re-claim. A planner claim is refused while another
+    // session holds a live planner claim anywhere in the project (one planner at a time).
+    claim(project, key, { session, role, now: at = Date.now() } = {}, actor = 'kotar') {
+      if (!session) throw new Error('claim needs a session');
+      if (!CLAIM_ROLES.includes(role)) throw new Error(`a claim's role must be ${CLAIM_ROLES.join(', ')}`);
+      const nowMs = msOf(at);
+      return store.tx(() => {
+        const n = task(project, key);
+        const cur = n.props.claim;
+        if (cur?.session && cur.session !== session) {
+          if (!isSilent(project, cur, nowMs))
+            throw new Error(`${key} is claimed by ${cur.session} (${cur.role}) since ${cur.since}`);
+          store.record(project, n.id, 'claim.release', { session: cur.session, role: cur.role, why: 'silent', min: silentMin(project, cur, nowMs), by: session }, { actor });
+        }
+        if (role === 'planner') {
+          const other = store.nodes(project, 'task').find((t) => t.id !== n.id && t.props.claim?.role === 'planner' &&
+            t.props.claim.session !== session && !isSilent(project, t.props.claim, nowMs));
+          if (other) throw new Error(`${other.props.claim.session} is the planner (claims ${other.key}); one planner at a time`);
+        }
+        const claim = { session, role, since: new Date(nowMs).toISOString() };
+        store.patchNode(n.id, { claim }, { actor });
+        return { key, claim: claimView(project, claim) };
+      });
+    },
+    // Drops a claim: only its holder, or the user.
+    release(project, key, { session } = {}, actor = 'kotar') {
+      return store.tx(() => {
+        const n = task(project, key);
+        const cur = n.props.claim;
+        if (!cur?.session) return { key, claim: null };
+        if (cur.session !== session && actor !== 'user') throw new Error(`${key} is claimed by ${cur.session}, not ${session}`);
+        store.patchNode(n.id, { claim: null }, { actor });
+        store.record(project, n.id, 'claim.release', { session: cur.session, role: cur.role, why: actor === 'user' && cur.session !== session ? 'user' : 'released' }, { actor });
+        return { key, claim: null };
+      });
+    },
+    // The project's land lock (node lock:land, props {session, task, since}): one holder; a silent one is taken over.
+    landLock(project, { session, task: key = null, now: at = Date.now() } = {}, actor = 'kotar') {
+      if (!session) throw new Error('the land lock needs a session');
+      const nowMs = msOf(at);
+      return store.tx(() => {
+        const cur = store.getNode(lockId(project))?.props;
+        if (cur?.session && cur.session !== session) {
+          if (!isSilent(project, cur, nowMs))
+            throw new Error(`the land lock is held by ${cur.session}${cur.task ? ` (${cur.task})` : ''} since ${cur.since}`);
+          store.record(project, lockId(project), 'lock.release', { session: cur.session, task: cur.task ?? null, why: 'silent', min: silentMin(project, cur, nowMs), by: session }, { actor });
+        }
+        const lock = { session, task: key, since: new Date(nowMs).toISOString() };
+        store.putNode({ project, kind: 'lock', key: 'land', props: lock }, { actor });
+        return { lock: claimView(project, lock) };
+      });
+    },
+    landUnlock(project, { session } = {}, actor = 'kotar') {
+      return store.tx(() => {
+        const cur = store.getNode(lockId(project))?.props;
+        if (!cur?.session) return { lock: null };
+        if (cur.session !== session && actor !== 'user') throw new Error(`the land lock is held by ${cur.session}, not ${session}`);
+        store.putNode({ project, kind: 'lock', key: 'land', props: {} }, { actor });
+        store.record(project, lockId(project), 'lock.release', { session: cur.session, task: cur.task ?? null, why: actor === 'user' && cur.session !== session ? 'user' : 'released' }, { actor });
+        return { lock: null };
+      });
+    },
+    landHolder: (project) => claimView(project, store.getNode(lockId(project))?.props),
+
+    // The sweep (the daemon's beats): silent claims are cleared and their task goes back to its queue (planning →
+    // new, running → queued; other statuses stay), a silent land lock is freed; each release is a recorded event.
+    releaseSilent(project, { now: at = Date.now() } = {}, actor = 'kotar') {
+      const nowMs = msOf(at);
+      const out = [];
+      store.tx(() => {
+        for (const n of store.nodes(project, 'task')) {
+          const c = n.props.claim;
+          if (!c?.session || !isSilent(project, c, nowMs)) continue;
+          const min = silentMin(project, c, nowMs);
+          store.patchNode(n.id, { claim: null }, { actor });
+          const back = { planning: 'new', running: 'queued' }[n.props.status];
+          if (back) svc.transition(project, n.key, back, { actor, reason: `claim of ${c.session} (${c.role}) released: silent ${min} min` });
+          store.record(project, n.id, 'claim.release', { session: c.session, role: c.role, why: 'silent', min }, { actor });
+          out.push({ key: n.key, session: c.session, role: c.role, min, ...(back && { status: back }) });
+        }
+        const lock = store.getNode(lockId(project))?.props;
+        if (lock?.session && isSilent(project, lock, nowMs)) {
+          const min = silentMin(project, lock, nowMs);
+          store.putNode({ project, kind: 'lock', key: 'land', props: {} }, { actor });
+          store.record(project, lockId(project), 'lock.release', { session: lock.session, task: lock.task ?? null, why: 'silent', min }, { actor });
+          out.push({ lock: 'land', session: lock.session, min });
+        }
+      });
+      return out;
     },
 
     heartbeat(project, { session, task: key = null, state = 'working', note = '' }, actor = 'session') {

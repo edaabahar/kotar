@@ -95,6 +95,20 @@ const w = JSON.parse((await watched).result.content[0].text);
 assert.deepEqual(w.events.map((e) => e.line.replace(/\(I-\d+\)/, '')), ['UI asks hold BUG-001 ']);
 assert.equal(w.seq, store.lastSeq());
 
+// with claimSilenceMin 0 the daemon's beats() releases a silent claim and the wait line says so
+store.putProject({ id: 'r', root, config: { claimSilenceMin: 0 } });
+const rk = b.taskCreate('r', { kind: 'enh', title: 'Claimed' }).key;
+b.planSet('r', rk, { plan: 'x' });
+b.planApprove('r', rk);
+b.transition('r', rk, 'running');
+b.claim('r', rk, { session: 'local_x', role: 'developer' });
+const rFirst = await get('/api/wait?project=r'); // a round trip: the claim is older than now by then
+const released = get(`/api/wait?project=r&since=${rFirst.seq}&timeout=5000`);
+s.beats();
+const rl = (await released).events.map((e) => e.line);
+assert.ok(rl.includes(`${rk} claim of local_x (developer) released: silent 0 min`), rl.join('; '));
+assert.equal(b.taskGet('r', rk).props.status, 'queued');
+
 // the dashboard is served
 assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);
 

@@ -1,7 +1,7 @@
 // node app/rules.test.mjs
 import assert from 'assert';
 import { transitionError, startable, byBoardOrder } from './rules.mjs';
-import { checkpointDue, mergePlan, retryBudget } from './rules.mjs';
+import { checkpointDue, mergePlan, retryBudget, silent } from './rules.mjs';
 
 const T = (key, props = {}, extra = {}) => ({ key, props: { kind: key.startsWith('BUG') ? 'bug' : key.startsWith('EXP') ? 'exp' : 'enh', status: 'queued', priority: 'medium', approved: 'x', ...props }, blockedBy: [], files: [], ...extra });
 
@@ -64,3 +64,14 @@ assert.equal(mergePlan(C('a', 'x', 'low')).suite, 'not needed');
 assert.equal(mergePlan(C('a', 'x')).suite, 'next checkpoint');
 assert.deepEqual(mergePlan(C('a', 'x', 'high'), 3), { risk: 'high', before: 'checkpoint', after: 'full suite', suite: 'now, alone' });
 console.log('rules checkpoint ok');
+
+// claims: a holder is silent only past the limit, counted from the later of its claim and its last heartbeat
+const T0 = Date.parse('2026-12-07T10:00:00.000Z');
+const at = (min) => new Date(T0 + min * 60000).toISOString();
+assert.equal(silent(at(0), null, T0 + 10 * 60000, 10), false); // exactly at the limit: still live
+assert.equal(silent(at(0), null, T0 + 10 * 60000 + 1, 10), true);
+assert.equal(silent(at(0), at(5), T0 + 11 * 60000, 10), false); // a later beat keeps it live
+assert.equal(silent(at(5), at(0), T0 + 15 * 60000 + 1, 10), true); // an older beat does not
+assert.equal(silent(at(0), null, at(0), 0), false);
+assert.equal(silent(at(0), null, T0 + 1, 0), true);
+console.log('rules silent ok');

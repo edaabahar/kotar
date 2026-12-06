@@ -117,3 +117,11 @@ export function mergePlan(task, waiting = 0) {
   if (risk === 'high') return { risk, before: waiting ? 'checkpoint' : null, after: 'full suite', suite: 'now, alone' };
   return { risk, before: null, after: 'light', suite: 'next checkpoint' };
 }
+
+// Claims (docs/roles-spec.md): a task's props.claim {session, role, since}; one planner per project at a time.
+export const CLAIM_ROLES = ['planner', 'developer', 'triage'];
+const msOf = (t) => (t === null || t === undefined ? -Infinity : typeof t === 'number' ? t : Date.parse(t));
+// A holder is silent when more than `limitMin` minutes passed since the later of its claim (`since`) and its last
+// heartbeat (`lastBeat`); times are ISO strings or ms. Exactly at the limit it is still live.
+export const silent = (since, lastBeat, nowMs, limitMin = 10) =>
+  msOf(nowMs) - Math.max(msOf(since), msOf(lastBeat)) > limitMin * 60000;
