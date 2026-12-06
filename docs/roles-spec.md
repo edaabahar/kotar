@@ -34,6 +34,7 @@ job is written back.
 
 Started by: a user request, a `replan` subtask, or a failure the manager classified as a plan problem.
 Priority order in its queue: user requests, then replans, then plan failures.
+One planner session runs at a time per project, so that plans stay consistent with each other.
 
 Does:
 
@@ -66,13 +67,14 @@ Works in its own worktree, on branch `kotar/<task>`:
 2. Runs the **unit tier** (**Tests**) and fixes its own errors.
 3. If the plan does not hold (a missing file, a wrong assumption, a scope that grew), it stops and opens a
    `replan` subtask with the details. The task waits in `stuck: replan` until the planner answers.
-4. Before landing:
+4. Before landing, takes the project's **land lock** (one holder at a time, released on silence like a claim) and
+   holds it until step 5 is done, so that pull, test and land happen back to back:
    - pulls main into the worktree (`git merge main`) and resolves conflicts;
    - a **textual** conflict (imports, separate hunks) it resolves itself;
    - a **semantic** conflict (the resolution changes another task's logic or touches its acceptance criteria)
      goes to the planner as a `replan` subtask;
    - runs the unit tier again after the merge.
-5. Lands on main (fast-forward or merge commit), pushes if `Push` allows and no test is red (**A red run**), sets the task to `landed`, ends.
+5. Lands on main (fast-forward or merge commit), pushes if `Push` allows and no test is red (**A red run**), sets the task to `landed`, releases the land lock, ends.
 
 Model: by size (config `Build`).
 
@@ -94,6 +96,10 @@ Two parts:
   On size M or larger, or risk high, triage also compares the diff to the plan (scope, rules and traps, out of
   scope) and opens `fix` subtasks for what drifted. That is the code-quality check; there is no separate
   reviewer.
+
+  After a `fix` for a code-class failure lands and its run is green, triage adds one line to the Notlar of the
+  file that broke (`graph_note_add`): the trap, in a form the next planner will read. One line per failure;
+  none for env, flaky or plan classes.
 
 When the manager runs is set per project (**Manager mode**).
 
@@ -261,7 +267,7 @@ asked one by one.
 | Task statuses and flow | `app/rules.mjs` `STATUSES`, `FLOW` | add `planning`, `landed`, `testing`, the `stuck` reason; drop `merge-pending` (migrate it to `landed`) |
 | Subtasks | none | edge `subtask_of`, `<PARENT>.<n>` keys, parent done rule, `task_create(parent, kind)` |
 | Role queues | one queue (`startable`) | `role` on a queued job; `startable(role)`; planner priority order |
-| Claims and leases | project lease + `session_heartbeat` | per-task claim with silence release |
+| Claims and leases | project lease + `session_heartbeat` | per-task claim with silence release; the project's land lock; one planner at a time |
 | File locks | `startable` conflict rule (area, files, needs, exclusive) | keep; add area freeze from red tests |
 | Knowledge graph search | `kg_open`, `kg_steer`, `kg_close` | none |
 | Impact, lessons, principles | code graph MCP, `lessons`, `principles` | planner reads them as a fixed step |
@@ -270,7 +276,7 @@ asked one by one.
 | Test selection | `covers` edges exist | `tests_for(files, tier)` in code |
 | Manager runner | checkpoint suite in the skill (model-run) | `app/manager.mjs`: run, record, bisect, move last-green; started by the daemon per mode |
 | Manager mode | none | `## Test` in `kotar.md`, parsed into project config |
-| Triage | review step in the skill | triage session prompt with the class table; diff ↔ plan check for M+ |
+| Triage | review step in the skill | triage session prompt with the class table; diff ↔ plan check for M+; a Notlar line after a code-class fix |
 | Retry budget | `retries` field is read in `review_facts` | count `fix` subtasks; `stuck: retries` |
 | Developer lands its own work | orchestrator merges (step 5) | developer brief: pull main, conflict rule, unit tier, land |
 | Fast lane | none | planner criteria + short brief template |
@@ -282,7 +288,7 @@ asked one by one.
 
 | Phase | Content | Depends on |
 |---|---|---|
-| R1 | Statuses, subtasks, claims, retry budget (store, rules, MCP, tests) | none |
+| R1 | Statuses, subtasks, claims, land lock, retry budget (store, rules, MCP, tests) | none |
 | R2 | Test selection (`tests_for`) and the structured test plan | R1 |
 | R3 | Manager runner: modes, run, bisect, last-green, area freeze, board main state | R2 |
 | R4 | Role prompts: planner (intent, rules, test plan, fast lane), developer (land), triage | R1, R3 |
@@ -292,12 +298,11 @@ asked one by one.
 R1-R3 are code with tests and can be checked without any model. R4-R6 need a live run in a project
 (DogHotel in `ask` mode is a good first one).
 
-## Open questions
+## Decisions
 
-1. **Several developers landing on main at once.** File locks keep them off the same files, but two lands can
-   still race. Should landing hold a short lock (a `land` resource in `needs`) so that pull, test and land happen
-   back to back?
-2. **Planner concurrency.** One planner at a time keeps plans consistent with each other; two would be faster.
-   Proposed: one, with replans first in the queue, and revisit after measuring.
-3. **Who writes the lessons.** Triage sees why things broke; it could add a line to the file's Notlar
-   (`graph_note_add`) after a `fix` lands. Proposed: yes, for code-class failures only.
+1. **Land lock.** File locks keep developers off the same files, but two lands can still race; one land lock per
+   project serializes pull, unit tests and land (**Developer**, step 4).
+2. **One planner.** One planner session per project at a time, replans first after user requests. Revisit after
+   measuring the queue's wait times.
+3. **Triage writes lessons.** After a code-class fix is green, one Notlar line on the file that broke (**Manager**).
+4. **No push while red.** The fix comes first; the push goes out after the next green run (**A red run**).
