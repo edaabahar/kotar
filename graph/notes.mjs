@@ -83,8 +83,7 @@ function render(g, n, manual) {
   return out.filter((l) => l !== 0 && l !== undefined && l !== null && l !== false).join("\n");
 }
 
-export function writeClassNote(g, n, manual = "") {
-  const file = notePath(g, n.name);
+export function writeClassNote(g, n, manual = "", file = notePath(g, n.name)) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const text = render(g, n, manual || readManualNotes(file));
   if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) fs.writeFileSync(file, text);

@@ -31,6 +31,17 @@ let flushAt = 0
 let isOrchestrator = false // set by this session's first board MCP call in the main checkout: the kotar session
 let warning: string | undefined // another session holds the board's lease
 let activeNote: string | undefined // told to the model once, with the next prompt
+let turnStartedAt = new Date().toISOString() // a side session's turn start: a heartbeat after it already woke the board
+
+// A side session of a `Store: db` board ended its turn: the daemon records an `idle` heartbeat on the task its branch
+// belongs to (unless the session reported this turn), which wakes the orchestrator's board_wait. Needs no model step.
+async function turnEnded($: any): Promise<void> {
+  const cwd: string = await $.session.cwd()
+  if (!isWorktree(cwd) || !(await $.fs.exists(`${cwd}/.claude/kotar.md`))) return
+  if (!usesDb(await $.fs.read(`${cwd}/.claude/kotar.md`))) return
+  const b = await daemon($)
+  await api($, b, '/api/cmd', { op: 'turn_end', args: { cwd, session: b.session, since: turnStartedAt } })
+}
 
 const api = async ($: any, b: Bridge, path: string, body?: unknown): Promise<any> => {
   const r = await $.http.fetch(`${b.base}${path}`, body === undefined
@@ -46,15 +57,20 @@ async function dbMain($: any): Promise<string | undefined> {
   return usesDb(await $.fs.read(`${cwd}/.claude/kotar.md`)) ? cwd : undefined
 }
 
-// Null when this is no db board or the daemon does not know the project; rejects when the daemon is not reachable.
-async function connect($: any): Promise<Bridge | null> {
-  const cwd = await dbMain($)
-  if (!cwd) return null
+// Where `kotar serve` listens and how to sign requests to it; project left empty.
+async function daemon($: any): Promise<Bridge> {
   const base = ((await $.env.get('KOTAR_SERVER')) || 'http://127.0.0.1:4747').replace(/\/+$/, '')
   const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
   let token = (await $.env.get('KOTAR_TOKEN')) || ''
   if (!token && home && (await $.fs.exists(`${home}/.kotar/token`))) token = (await $.fs.read(`${home}/.kotar/token`)).trim()
-  const b0 = { base, auth: token ? { authorization: `Bearer ${token}` } : {}, project: '', session: await $.session.id() }
+  return { base, auth: token ? { authorization: `Bearer ${token}` } : {}, project: '', session: await $.session.id() }
+}
+
+// Null when this is no db board or the daemon does not know the project; rejects when the daemon is not reachable.
+async function connect($: any): Promise<Bridge | null> {
+  const cwd = await dbMain($)
+  if (!cwd) return null
+  const b0 = await daemon($)
   const project = projectFor((await api($, b0, '/api/projects')) ?? [], cwd)
   return project ? { ...b0, project } : null
 }
@@ -183,6 +199,7 @@ export const register: Register = on => {
   // Wakes wait for the turn to end: one summary after it, not interruptions inside it.
   on('turn.start', async ($, e, next) => {
     isBusy = true
+    turnStartedAt = new Date().toISOString()
     return next(e)
   })
 
@@ -194,6 +211,12 @@ export const register: Register = on => {
     } catch {}
     return next(isBoard ? withLocalMain(e) : e)
   }).catch(($, e, next) => next(e)) // a failed guard never blocks a start
+
+  // The code-graph server runs in the main checkout for every session: a note goes to this session's own checkout
+  // (its worktree), so the line lands on the branch and main stays clean.
+  on('tool.call', { tool: 'mcp__plugin_kotar_code-graph__graph_note_add' }, async ($, e, next) =>
+    next(e.root ? e : { ...e, root: await $.session.cwd() }),
+  ).catch(($, e, next) => next(e))
 
   // Keeps a side session's task list moving: a lagging plan gets a reminder on each further tool result.
   // In the main checkout, the first board MCP call makes this the kotar session: it takes the lease and follows
@@ -233,6 +256,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     isBusy = false
+    await turnEnded($).catch(() => {}) // daemon down or no board: nothing to wake
     await refresh($)
     return next(e)
   })

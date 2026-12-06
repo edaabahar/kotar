@@ -27,6 +27,15 @@ const inPlugin = (dir) => process.env.CLAUDE_PLUGIN_ROOT && path.resolve(dir).st
 const fromCwd = inPlugin(process.cwd()) ? "" : top(process.cwd());
 export const ROOT = path.resolve(process.env.KOTAR_ROOT || fromCwd || top(process.env.CLAUDE_PROJECT_DIR) || process.env.CLAUDE_PROJECT_DIR || process.cwd());
 
+// The top level of `dir` when it is a checkout of the project's repo (the main one or one of its worktrees). The MCP
+// server runs in the main checkout even for a worktree session, so a note write names the caller's checkout.
+export function checkoutOf(dir) {
+  const common = (d) => path.resolve(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], d).trim() || "/nonexistent").toLowerCase();
+  const t = fs.existsSync(dir) ? top(dir) : "";
+  if (!t || common(t) !== common(ROOT)) throw new Error(`${dir} is not a checkout of ${ROOT}`);
+  return path.resolve(t);
+}
+
 // `- Key: value` lines of .claude/kotar.md (backticks and <!-- comments --> stripped); graph keys under `## Code graph`.
 export function readConfig(root = ROOT) {
   const file = process.env.KOTAR_CONFIG || path.join(root, ".claude/kotar.md"); // KOTAR_CONFIG: tests

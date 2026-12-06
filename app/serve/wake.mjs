@@ -1,12 +1,12 @@
 // Which events wake the orchestrator session, and the one line each becomes in its wake message. Pure.
-// Wake: a UI request, the user's answer or edit, a side session reporting or waiting, a daemon alert.
+// Wake: a UI request, the user's answer or edit, a side session reporting, waiting or ending its turn (idle), a daemon alert.
 // Not: heartbeats while working, time marks, the orchestrator's own writes.
 const keyOf = (id) => String(id ?? '').split(':').slice(2).join(':');
 const kindOf = (id) => String(id ?? '').split(':')[1];
 
 export function wakes(e) {
   if (e.op === 'alert') return true;
-  if (e.op === 'session.heartbeat') return ['reporting', 'waiting'].includes(e.patch.state);
+  if (e.op === 'session.heartbeat') return ['reporting', 'waiting', 'idle'].includes(e.patch.state);
   if (e.op === 'node.put') return kindOf(e.node) === 'intent';
   if (e.op === 'node.patch') {
     if (kindOf(e.node) === 'question') return e.patch.state === 'answered';

@@ -13,3 +13,11 @@ export function mergeState(root) {
     : [];
   return { main, verified, waiting };
 }
+
+// The branch checked out in `dir` (a worktree), or null when it is no git checkout or a detached HEAD.
+export function branchOf(dir) {
+  try {
+    const b = execFileSync('git', ['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return b === 'HEAD' ? null : b;
+  } catch { return null; }
+}
