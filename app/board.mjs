@@ -2,7 +2,7 @@
 // so it is an event; every rule comes from rules.mjs.
 import path from 'path';
 import { nodeId } from './store/store.mjs';
-import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan } from './rules.mjs';
+import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan, SUB_KINDS, retryBudget } from './rules.mjs';
 import { mergeState } from './git.mjs';
 import { spans, show, now as timeNow, report, summary } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
@@ -20,19 +20,25 @@ export function boardService(store) {
     if (!n) throw new Error(`no task ${key} in ${project}`);
     return n;
   };
-  // The record rules.mjs reads: props plus blockers and files from the graph.
+  // The record rules.mjs reads: props plus blockers, files and subtasks from the graph.
   const record = (n) => ({
     key: n.key,
     ver: n.ver,
     props: n.props,
     blockedBy: store.edgesFrom(n.id, 'blocked_by').map((e) => keyOf(e.dst)),
     files: store.edgesFrom(n.id, 'touches').map((e) => keyOf(e.dst)),
+    subtasks: subtasksOf(n.id),
   });
+  const subtasksOf = (id) => store.edgesTo(id, 'subtask_of').map((e) => store.getNode(e.src)).filter(Boolean)
+    .map((c) => ({ key: c.key, status: c.props.status }));
   const brief = (n) => {
     const p = n.props;
     return { key: n.key, ver: n.ver, kind: p.kind, status: p.status, priority: p.priority, area: p.area, title: p.title,
-      ...(p.size && { size: p.size }), ...(p.risk && { risk: p.risk }), ...(p.session && { session: p.session }) };
+      ...(p.size && { size: p.size }), ...(p.risk && { risk: p.risk }), ...(p.session && { session: p.session }),
+      ...(p.parent && { parent: p.parent }), ...(p.sub && { sub: p.sub }), ...(p.stuck && { stuck: p.stuck }) };
   };
+  // A key's number; a subtask key (BUG-001.2) is not a top-level number.
+  const topNum = (key) => (/^[A-Z]+-\d+$/.test(key) ? Number(key.split('-')[1]) : 0);
 
   const svc = {
     // A project by id, or the one whose root holds `cwd` (a worktree under <root>/.claude/worktrees counts).
@@ -69,16 +75,53 @@ export function boardService(store) {
         blocks: store.edgesTo(n.id, 'blocked_by').map((e) => keyOf(e.src)) };
     },
 
-    taskCreate(project, { kind, title, area = '', priority = 'medium', sections = {}, files = [], blockedBy = [] }, actor = 'kotar') {
+    // A task (kind bug, enh or exp), or with `parent` a subtask of it (kind replan, fix, report or question):
+    // key <PARENT>.<n>, props.sub = that kind, props.kind the parent's. A fix past the retry budget (project
+    // config.retries, default 2) creates nothing and sends the parent stuck (retries).
+    taskCreate(project, { kind, title, area, priority, sections = {}, files = [], blockedBy = [], parent }, actor = 'kotar') {
+      if (parent) return svc.subtaskCreate(project, { parent, sub: kind, title, area, priority, sections, files, blockedBy }, actor);
       if (!PREFIX[kind]) throw new Error(`kind must be bug, enh or exp`);
+      area ??= '';
+      priority ??= 'medium';
       return store.tx(() => {
-        const nums = store.nodes(project, 'task').filter((n) => n.props.kind === kind).map((n) => Number(n.key.split('-')[1]) || 0);
+        const nums = store.nodes(project, 'task').filter((n) => n.props.kind === kind).map((n) => topNum(n.key));
         const key = `${PREFIX[kind]}-${String(Math.max(0, ...nums) + 1).padStart(3, '0')}`;
         const n = store.putNode({ project, kind: 'task', key, props: { kind, title, status: 'new', priority, area, sections, created: now() } }, { actor });
         if (area) store.link(n.id, nodeId(project, 'area', area), 'in_area', { actor });
         svc.setFiles(project, key, files, actor);
         store.setLinks(n.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
         return brief(store.getNode(n.id));
+      });
+    },
+
+    subtaskCreate(project, { parent: pkey, sub, title, area, priority, sections = {}, files = [], blockedBy = [] }, actor = 'kotar') {
+      if (!SUB_KINDS.includes(sub)) throw new Error(`a subtask's kind must be ${SUB_KINDS.join(', ')}`);
+      const p = task(project, pkey);
+      if (p.props.parent) throw new Error(`${pkey} is a subtask; subtasks have no subtasks`);
+      return store.tx(() => {
+        const children = store.edgesTo(p.id, 'subtask_of').map((e) => store.getNode(e.src)).filter(Boolean);
+        if (sub === 'fix') {
+          const fixes = children.filter((c) => c.props.sub === 'fix');
+          const limit = store.project(project)?.config?.retries ?? 2;
+          const budget = retryBudget(fixes.length, limit);
+          if (!budget.ok) {
+            const tried = fixes.map((c) => c.key);
+            svc.transition(project, pkey, 'stuck', { stuck: 'retries', actor, fields: { retries: budget.retries },
+              reason: `fix budget spent (${limit}): tried ${fixes.map((c) => `${c.key} ${c.props.title ?? ''}`.trim()).join('; ')}` });
+            return { key: pkey, status: 'stuck', stuck: 'retries', tried };
+          }
+        }
+        const n = Math.max(0, ...children.map((c) => Number(c.key.slice(pkey.length + 1)) || 0)) + 1;
+        const key = `${pkey}.${n}`;
+        const props = { kind: p.props.kind, sub, parent: pkey, title, status: 'new', priority: priority ?? p.props.priority ?? 'medium',
+          area: area ?? p.props.area ?? '', sections, created: now() };
+        const c = store.putNode({ project, kind: 'task', key, props }, { actor });
+        store.link(c.id, p.id, 'subtask_of', { actor });
+        if (props.area) store.link(c.id, nodeId(project, 'area', props.area), 'in_area', { actor });
+        svc.setFiles(project, key, files, actor);
+        store.setLinks(c.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
+        if (sub === 'fix') store.patchNode(p.id, { retries: children.filter((x) => x.props.sub === 'fix').length + 1 }, { actor });
+        return brief(store.getNode(c.id));
       });
     },
 
@@ -100,15 +143,19 @@ export function boardService(store) {
     setBlockedBy: (project, key, keys, actor = 'kotar') =>
       store.setLinks(tid(project, key), 'blocked_by', keys.map((k) => tid(project, k)), { actor }),
 
-    transition(project, key, to, { reason = '', ver, actor = 'kotar', fields = {} } = {}) {
+    // `stuck` is the reason going to stuck (replan, retries, question, user; default user); leaving stuck clears it.
+    transition(project, key, to, { reason = '', ver, actor = 'kotar', fields = {}, stuck } = {}) {
       const n = task(project, key);
-      const err = transitionError(record(n), to);
+      const err = transitionError(record(n), to, { stuck });
       if (err) throw new Error(err);
       const patch = { ...fields, status: to };
       if (to === 'running') Object.assign(patch, { started: fields.started ?? now(), waiting: null });
+      if (to === 'stuck') patch.stuck = stuck ?? n.props.stuck ?? 'user'; // props.stuck lives only while stuck
+      else if (n.props.stuck) patch.stuck = null;
       if (reason) patch.lastReason = reason;
       const out = brief(store.patchNode(n.id, patch, { ver, actor }));
-      store.record(project, n.id, 'time.mark', { phase: { running: 'develop', 'merge-pending': 'review', done: 'done', queued: 'queued', hold: 'hold', stuck: 'stuck' }[to] ?? to, at: now() }, { actor });
+      const phase = { planning: 'plan', running: 'develop', 'merge-pending': 'review', landed: 'landed', testing: 'test', done: 'done', queued: 'queued', hold: 'hold', stuck: 'stuck' }[to] ?? to;
+      store.record(project, n.id, 'time.mark', { phase, at: now() }, { actor });
       return out;
     },
 
@@ -166,7 +213,7 @@ export function boardService(store) {
           .map((q) => ({ id: q.key, task: q.props.task, text: q.props.text, options: q.props.options })),
         plans: tasks.filter((n) => ['new', 'queued'].includes(n.props.status) && n.props.sections?.Plan && !n.props.approved)
           .map((n) => ({ key: n.key, title: n.props.title, short: n.props.short ?? null })),
-        stuck: tasks.filter((n) => n.props.status === 'stuck').map((n) => ({ key: n.key, title: n.props.title, reason: n.props.lastReason ?? '' })),
+        stuck: tasks.filter((n) => n.props.status === 'stuck').map((n) => ({ key: n.key, title: n.props.title, stuck: n.props.stuck ?? 'user', reason: n.props.lastReason ?? '' })),
       };
     },
 

@@ -1,11 +1,12 @@
 import type { Counts } from '../types'
 
-// status values come from skills/kotar/SKILL.md: new|queued wait, running|merge-pending run.
+// status values come from skills/kotar/SKILL.md and docs/roles-spec.md: new|queued wait; planning, running,
+// merge-pending, landed and testing are active.
 export const tally = (statuses: string[]): Counts => {
   const c: Counts = { waiting: 0, active: 0, done: 0, stuck: 0 }
   for (const d of statuses) {
     if (d === 'new' || d === 'queued') c.waiting++
-    else if (d === 'running' || d === 'merge-pending') c.active++
+    else if (['planning', 'running', 'merge-pending', 'landed', 'testing'].includes(d)) c.active++
     else if (d === 'done') c.done++
     else if (d === 'stuck') c.stuck++
   }
