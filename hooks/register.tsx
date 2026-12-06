@@ -130,6 +130,26 @@ async function flush($: any): Promise<void> {
 const dashboardUrl = (): string | undefined =>
   bridge ? `${bridge.base}/#/${encodeURIComponent(bridge.project)}/board` : undefined
 
+// Opens a URL with the host's own opener. A remote surface (the desktop app, VS Code, the phones) draws a Link only
+// for an https: URL and the daemon is plain http on loopback, so there the band draws a Button that calls this.
+async function openUrl($: any, url: string): Promise<void> {
+  const { platform } = await $.session.info()
+  const argv = platform === 'macos' ? ['open', url]
+    : platform === 'windows' || platform === 'wsl' ? ['cmd.exe', '/c', 'start', '', url]
+    : ['xdg-open', url]
+  const r = await $.process.run(argv, { timeoutMs: 10_000 }).catch(() => null)
+  if (!r || r.exitCode !== 0) await $.ui.toast(`Open ${url} in a browser`)
+}
+
+// The Dashboard control: a Link where the surface opens it (the terminal), else a Button that opens it on the host.
+function dashboard($: any, e: any, url: string | undefined): any {
+  if (!url) return null
+  const { Button, Link } = $.ui.resolve(e)
+  return e.surface === 'terminal'
+    ? <Link href={url} label="Dashboard" />
+    : <Button key="kotar-dashboard" label="Dashboard" onPress={() => openUrl($, url)} />
+}
+
 // Reads the board named in <project>/.claude/kotar.md; no kotar.md, no band.
 async function refresh($: any): Promise<void> {
   let next: Counts | null = null
@@ -241,24 +261,22 @@ export const register: Register = on => {
     const c = await read($, counts)
     if (e.props.hasSurvey || c === null || isPlaced) return next(e)
 
-    const { Box, Link, Text } = $.ui.resolve(e)
-    const url = dashboardUrl()
+    const { Box, Text } = $.ui.resolve(e)
     return (
       <Box gap={1}>
         <Text dimColor>
           kotar · {c.waiting} waiting · {c.active} active · {c.done} done
           {c.stuck > 0 ? ` · ${c.stuck} stuck` : ''}
         </Text>
-        {url && <Link href={url} label="Dashboard" />}
+        {dashboard($, e, dashboardUrl())}
       </Box>
     )
   })
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const c = await read($, counts)
-    const { Box, Link, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     if (c === null) return <Text dimColor>no board</Text>
-    const url = dashboardUrl()
-    const dash = url && <Link href={url} label="Dashboard" />
+    const dash = dashboard($, e, dashboardUrl())
     if (e.props.placement === 'widget') {
       return (
         <Box gap={1}>
