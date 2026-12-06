@@ -68,7 +68,7 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('inbox', 'What waits on the user: open questions, plans to approve, stuck tasks.', PROJECT, [], (a) => board.inbox(proj(a))),
     tool('intents_pull', 'Pending requests from the UI (start, hold, queue, answer, checkpoint, push) for the orchestrator.', PROJECT, [],
       (a) => board.intentsPull(proj(a))),
-    tool('board_wait', "Block until something on the board needs the orchestrator (a UI request, the user's answer or edit, a side session reporting or waiting, a daemon alert), then return those events. Pass the returned seq as since next time; events: [] means the timeout passed.",
+    tool('board_wait', "Block until something on the board needs the orchestrator (a UI request, the user's answer or edit, a side session reporting, waiting or ending its turn, a daemon alert), then return those events. Pass the returned seq as since next time; events: [] means the timeout passed.",
       { ...PROJECT, since: { type: 'integer', description: 'Last seq handled; omit for now.' }, timeout: { type: 'integer', description: 'Seconds (default 600, max 1800).' } }, [], waitFor),
     tool('intent_ack', 'Mark a UI request done or refused (with a note the UI shows).', { ...PROJECT, id: str('Intent id, I-n.'), done: { type: 'boolean' }, note: str('Why, when refused.') }, ['id'],
       (a) => board.intentAck(proj(a), a.id, { done: a.done !== false, note: a.note }, actor)),

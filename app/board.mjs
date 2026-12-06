@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { nodeId } from './store/store.mjs';
 import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan } from './rules.mjs';
-import { mergeState } from './git.mjs';
+import { mergeState, branchOf } from './git.mjs';
 import { spans, show, now as timeNow, report, summary } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
 import { facts } from '../skills/kotar/scripts/review.mjs';
@@ -235,6 +235,21 @@ export function boardService(store) {
     heartbeat(project, { session, task: key = null, state = 'working', note = '' }, actor = 'session') {
       store.record(project, key ? tid(project, key) : null, 'session.heartbeat', { session, state, note, at: now() }, { actor });
       return { ok: true };
+    },
+
+    // A side session's turn ended (kotar's hook posts it): an `idle` heartbeat on the task whose branch is checked out
+    // in `cwd` (or whose `session` is this one), so board_wait wakes even when the model sent no `reporting` beat.
+    // Skipped when the session already reported or asked this turn (a heartbeat at or after `since`).
+    turnEnd(cwd, { session, since = now() } = {}) {
+      const project = svc.resolveProject(cwd);
+      const branch = branchOf(cwd);
+      const t = store.nodes(project, 'task').find((n) => n.props.status !== 'done' &&
+        ((branch && String(n.props.branch ?? '').replace(/^refs\/heads\//, '') === branch) ||
+         (session && [session, `local_${session}`].includes(n.props.session))));
+      if (!t) return null;
+      if (store.eventsFor(t.id, 'session.heartbeat').some((e) => ['reporting', 'waiting'].includes(e.patch.state) && e.patch.at >= since)) return null;
+      svc.heartbeat(project, { session, task: t.key, state: 'idle', note: `turn ended${branch ? ` on ${branch}` : ''}` });
+      return { task: t.key };
     },
   };
   return svc;

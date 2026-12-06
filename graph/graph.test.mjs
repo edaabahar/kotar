@@ -61,5 +61,18 @@ assert.match(q.noteAdd("Box", "BUG-002: draw_it ve gone_helper kullan, box_test 
 const st = q.stale();
 assert.match(st, /^1 lesson\(s\) may be stale/);
 assert.match(st, /not found: gone_helper$/m, "draw_it is in the code, box_test is a file, gone_helper is nowhere");
+// A worktree session's note goes to its own checkout (root), never to the main checkout the server runs in.
+const wt = `${dir}-wt`;
+git("worktree", "add", "-q", "-b", "side", wt);
+const mainBox = fs.readFileSync(boxNote, "utf8");
+assert.match(q.noteAdd("Box", "from the worktree", wt), /Added/);
+assert.match(fs.readFileSync(path.join(wt, "vault/Kod/Box.md"), "utf8"), /keep me\r?\n- \d{4}-\d\d-\d\d: from the worktree\n$/);
+assert.equal(fs.readFileSync(boxNote, "utf8"), mainBox, "main's note is untouched");
+fs.rmSync(path.join(wt, "vault/Kod/Bus.md"), { force: true });
+assert.match(q.noteAdd("Bus", "new note in the worktree", wt), /Added/);
+assert.match(fs.readFileSync(path.join(wt, "vault/Kod/Bus.md"), "utf8"), /new note in the worktree/);
+assert.doesNotMatch(fs.readFileSync(path.join(dir, "vault/Kod/Bus.md"), "utf8"), /new note in the worktree/);
+assert.throws(() => q.noteAdd("Box", "elsewhere", os.tmpdir()), /not a checkout/);
+fs.rmSync(wt, { recursive: true, force: true });
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("graph tests passed");

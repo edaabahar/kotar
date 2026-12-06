@@ -2,7 +2,7 @@
 // The CLI (graph.mjs) and the MCP server (mcp_server.mjs) print these strings as they are.
 import fs from "node:fs";
 import path from "node:path";
-import { buildGraph, CONFIG, notesDir, resolveSymbol, ROOT } from "./core.mjs";
+import { buildGraph, checkoutOf, CONFIG, notesDir, resolveSymbol, ROOT } from "./core.mjs";
 import { execFileSync } from "node:child_process";
 import { notePath, readManualNotes, walk, writeClassNote } from "./notes.mjs";
 
@@ -153,15 +153,18 @@ export function history(target) {
 }
 
 // Adds one dated line under the class note's "## Notlar" (the hand-written part the writer keeps).
-export function noteAdd(name, text) {
+// `root`: the caller's checkout (a worktree session's own); the note is written there, not in the main checkout.
+export function noteAdd(name, text, root) {
   const g = buildGraph();
   const r = resolveSymbol(g, name);
   if (!r?.cls) return `No class "${name}".`;
   const line = text.replace(/\s+/g, " ").trim();
   if (!line) return "Empty note.";
   if (line.length > 240) return `Too long (${line.length} chars): keep a note to one short line (max 240).`;
-  const file = notePath(g, r.cls);
-  if (!fs.existsSync(file)) writeClassNote(g, g.nodes[r.cls]);
+  const rel = path.relative(ROOT, notePath(g, r.cls));
+  const base = root && !rel.startsWith("..") ? checkoutOf(root) : ROOT; // KOTAR_NOTES outside the repo stays where it is
+  const file = path.resolve(base, rel);
+  if (!fs.existsSync(file)) writeClassNote(g, g.nodes[r.cls], "", file);
   const today = new Date().toISOString().slice(0, 10);
   fs.appendFileSync(file, `- ${today}: ${line}\n`);
   return `Added to ${path.relative(ROOT, file)}`;

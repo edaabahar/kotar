@@ -126,6 +126,9 @@ are read and written changes:
   --push` shares the board through `refs/kotar/state` only (never main or a worktree).
 - **Side sessions:** the brief gives the task key and tells them to call `session_heartbeat` (working, testing,
   waiting, reporting) and `time_mark` for their own phases; they never change a status.
+  Each side-session turn's end also wakes `board_wait` by itself (kotar's hook posts an `idle` heartbeat for the task
+  whose `branch` the worktree has checked out, unless that turn already sent `reporting` or `waiting`), so set `branch`
+  when dispatching.
 - **Prior art (2b, review, a failing suite):** `kg_open` with the symptom or file, `kg_steer` along `touches`,
   `touches<`, `in_area`, `blocked_by<`, `evidence_for`, then `kg_close` naming what was useful (it teaches the graph).
 

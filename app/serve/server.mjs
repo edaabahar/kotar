@@ -146,6 +146,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
       case 'create': return board.taskCreate(p, args, 'user');
       case 'intent': return board.intentAdd(p, { op: args.op, task: args.task, args: args.args }, 'user');
       case 'sync': return syncProject(store, p, { push: !!args.push });
+      case 'turn_end': return board.turnEnd(args.cwd, args); // kotar's hook in a side session, at each turn's end
       case 'settings': {
         const pr = store.project(p);
         store.putProject({ ...pr, config: { ...pr.config, ...args.config } }, { actor: 'user' });

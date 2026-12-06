@@ -95,6 +95,20 @@ const w = JSON.parse((await watched).result.content[0].text);
 assert.deepEqual(w.events.map((e) => e.line.replace(/\(I-\d+\)/, '')), ['UI asks hold BUG-001 ']);
 assert.equal(w.seq, store.lastSeq());
 
+// a side session's turn end (kotar's hook posts turn_end) wakes the watch with no heartbeat from the model
+const wt = path.join(root, '.claude', 'worktrees', 'side');
+git('worktree', 'add', '-q', '-b', 'claude/side', wt);
+b.taskUpdate('p', 'BUG-001', { branch: 'claude/side' });
+const ended = get(`/api/wait?project=p&since=${store.lastSeq()}&timeout=5000`);
+const turnStart = new Date().toISOString();
+assert.deepEqual(await post('/api/cmd', { op: 'turn_end', args: { cwd: wt, session: 'S1', since: turnStart } }), { task: 'BUG-001' });
+assert.deepEqual((await ended).events.map((e) => e.line), ['BUG-001 session idle: turn ended on claude/side']);
+// a session that reported this turn already woke the board: no second wake
+b.heartbeat('p', { session: 'S1', task: 'BUG-001', state: 'reporting', note: 'done' });
+assert.equal(await post('/api/cmd', { op: 'turn_end', args: { cwd: wt, session: 'S1', since: turnStart } }), null);
+// the main checkout's branch belongs to no task
+assert.equal(await post('/api/cmd', { op: 'turn_end', args: { cwd: root, session: 'S2' } }), null);
+
 // the dashboard is served
 assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);
 

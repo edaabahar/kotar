@@ -52,8 +52,8 @@ const TOOLS = [
   {
     name: "graph_note_add",
     description: "Add one short dated line (max 240 chars) to the Notlar section of a class's Obsidian note: a non-obvious rule, trap or reason behind a change that the next developer must know. Not a changelog (commits already record that).",
-    inputSchema: { type: "object", properties: { name: str("Class name."), text: str("One short line, Turkish like the board notes.") }, required: ["name", "text"] },
-    run: (a) => noteAdd(a.name, a.text),
+    inputSchema: { type: "object", properties: { name: str("Class name."), text: str("One short line, Turkish like the board notes."), root: str("Your own checkout (your working directory; in a worktree session, the worktree). kotar's hook fills it in; without it the note goes to the project root.") }, required: ["name", "text"] },
+    run: (a) => noteAdd(a.name, a.text, a.root),
   },
 ];
 
