@@ -59,9 +59,17 @@ sections), `area`, `plan` (versions), `test`, `session`, `question`, `timespan`,
 
 Edge kinds: `in_area`, `blocked_by`, `grouped_with`, `touches` (task → file), `covers` (test → file), `depends`,
 `calls` (code graph), `lesson_of` (lesson → class), `evidence_for` / `evidence_against` (task → principle),
-`reverted_by`, `produced` (session → merge), `ran_in` (task → session).
+`reverted_by`, `produced` (session → merge), `ran_in` (task → session), `subtask_of` (subtask → parent).
 
-Statuses: `new`, `queued`, `hold` (new: the user paused it), `running`, `merge-pending`, `done`, `stuck`.
+Statuses: `new`, `planning`, `queued`, `hold` (new: the user paused it), `running`, `merge-pending`, `landed`,
+`testing`, `done`, `stuck` (docs/roles-spec.md R1). `merge-pending` means "not on main yet", `landed` "on main,
+untested"; both are valid until R6, which drops `merge-pending` and migrates stored ones to `landed`. A stuck task
+carries `stuck`: `replan`, `retries`, `question` or `user` (the default), cleared when it leaves stuck.
+
+Subtasks: `task_create(parent, kind)` with kind `replan`, `fix`, `report` or `question` makes `<PARENT>.<n>` with
+`props.sub` = that kind (`props.kind` stays the parent's) and a `subtask_of` edge. A parent goes done only when every
+subtask is done. Fix budget: a parent may have `config.retries` (default 2) fix subtasks; one more creates nothing and
+sends the parent stuck (`retries`). `startable` skips replan, report and question subtasks (not developer work).
 
 Optimistic concurrency: every node has `ver`; a write names the `ver` it read and is refused when it moved.
 
@@ -69,7 +77,7 @@ Optimistic concurrency: every node has `ver`; a write names the `ver` it read an
 
 | Group | Tools |
 |---|---|
-| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_transition(status, reason)` |
+| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_transition(status, reason, stuck)` |
 | Rules (in code) | `startable(project)` (step 3 + waiting order), `checkpoint_due`, `merge_plan` (risk rules) |
 | Plan | `plan_set`, `plan_approve` |
 | User | `question_ask`, `inbox`, `intents_pull`, `intents_ack` |

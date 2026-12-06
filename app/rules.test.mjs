@@ -1,7 +1,7 @@
 // node app/rules.test.mjs
 import assert from 'assert';
 import { transitionError, startable, byBoardOrder } from './rules.mjs';
-import { checkpointDue, mergePlan } from './rules.mjs';
+import { checkpointDue, mergePlan, retryBudget } from './rules.mjs';
 
 const T = (key, props = {}, extra = {}) => ({ key, props: { kind: key.startsWith('BUG') ? 'bug' : key.startsWith('EXP') ? 'exp' : 'enh', status: 'queued', priority: 'medium', approved: 'x', ...props }, blockedBy: [], files: [], ...extra });
 
@@ -31,6 +31,25 @@ assert.deepEqual(ok([T('BUG-1', { priority: 'high', needs: ['godot'], waiting: '
 assert.deepEqual(ok([T('BUG-1', { status: 'running' }), T('BUG-2', { exclusive: true })]), { 'BUG-2': 'runs alone; 1 running' });
 assert.deepEqual(ok([T('BUG-1', { status: 'running', exclusive: true }), T('BUG-2')]), { 'BUG-2': 'BUG-1 runs alone' });
 assert.deepEqual(ok([T('BUG-1', { status: 'hold' })]), {});
+// roles R1: the new flow, legacy merge-pending steps, stuck reasons, subtasks, retry budget
+const walk = (path, props = {}) => {
+  const t = T('ENH-1', { status: path[0], ...props });
+  for (const to of path.slice(1)) { assert.equal(transitionError(t, to), null, `${t.props.status} → ${to}`); t.props.status = to; }
+};
+walk(['new', 'planning', 'queued', 'running', 'landed', 'testing', 'done']);
+walk(['running', 'merge-pending', 'done']);
+walk(['merge-pending', 'landed']);
+walk(['testing', 'stuck', 'testing', 'landed']);
+assert.match(transitionError(T('BUG-1', { status: 'testing' }), 'stuck', { stuck: 'bored' }), /unknown stuck reason/);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }), 'stuck', { stuck: 'retries' }), null);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }), 'stuck'), null); // reason optional (default user)
+assert.match(transitionError(T('BUG-1', { status: 'testing' }, { subtasks: [{ key: 'BUG-1.1', status: 'done' }, { key: 'BUG-1.2', status: 'new' }] }), 'done'), /subtasks not done: BUG-1\.2$/);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }, { subtasks: [{ key: 'BUG-1.1', status: 'done' }] }), 'done'), null);
+assert.deepEqual(retryBudget(1, 2), { ok: true, retries: 1 });
+assert.equal(retryBudget(2, 2).ok, false);
+assert.equal(retryBudget(1, 1).ok, false);
+assert.deepEqual(ok([T('BUG-1', { status: 'testing' }), T('BUG-1.1', { sub: 'replan', parent: 'BUG-1' }), T('BUG-1.2', { sub: 'fix', parent: 'BUG-1' })]),
+  { 'BUG-1.2': true });
 console.log('rules ok');
 
 // checkpoint and merge plan (step 5)

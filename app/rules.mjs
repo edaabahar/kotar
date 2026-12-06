@@ -1,27 +1,43 @@
 // kotar's board rules as code (SKILL.md steps 3 and the status flow), pure functions over plain task records:
 // { key, props: { kind, status, priority, area, approved, needs, exclusive, waiting }, blockedBy: [key], files: [path] }
 
-export const STATUSES = ['new', 'queued', 'hold', 'running', 'merge-pending', 'done', 'stuck'];
+// docs/roles-spec.md: planning (the planner writes the plan), landed (on main, untested), testing (the manager runs
+// the tests). merge-pending ("not on main yet") stays valid until R6, which migrates it to landed.
+export const STATUSES = ['new', 'planning', 'queued', 'hold', 'running', 'merge-pending', 'landed', 'testing', 'done', 'stuck'];
+// Why a task is stuck (props.stuck): a replan is needed, the fix budget ran out, a question waits, or the user's call.
+export const STUCK_REASONS = ['replan', 'retries', 'question', 'user'];
+// A subtask's kind (props.sub); props.kind stays the parent's bug/enh/exp.
+export const SUB_KINDS = ['replan', 'fix', 'report', 'question'];
 
 const FLOW = {
-  new: ['queued', 'running', 'hold', 'stuck', 'done'],
-  queued: ['running', 'hold', 'new', 'stuck', 'done'],
-  hold: ['queued', 'new', 'done'],
-  running: ['merge-pending', 'queued', 'hold', 'stuck', 'done'],
-  'merge-pending': ['done', 'running', 'queued', 'stuck'],
-  stuck: ['queued', 'new', 'running', 'hold', 'done'],
-  done: ['queued'], // a checkpoint revert sends a merged note back
+  new: ['queued', 'running', 'hold', 'stuck', 'done', 'planning'],
+  planning: ['queued', 'new', 'hold', 'stuck', 'done'],
+  queued: ['running', 'hold', 'new', 'stuck', 'done', 'planning'],
+  hold: ['queued', 'new', 'done', 'planning'],
+  running: ['merge-pending', 'queued', 'hold', 'stuck', 'done', 'landed'],
+  'merge-pending': ['done', 'running', 'queued', 'stuck', 'landed'],
+  landed: ['testing', 'done', 'stuck', 'queued'],
+  testing: ['done', 'landed', 'stuck'],
+  stuck: ['queued', 'new', 'running', 'hold', 'done', 'planning', 'testing'],
+  done: ['queued', 'testing'], // a checkpoint revert sends a merged note back; a later test run reopens it
 };
 
-// Why a status change is refused, or null when it is allowed.
-export function transitionError(task, to) {
+// Why a status change is refused, or null when it is allowed. `stuck` is the reason when going to stuck.
+export function transitionError(task, to, { stuck } = {}) {
   const from = task.props.status;
   if (!STATUSES.includes(to)) return `unknown status "${to}"`;
+  if (to === 'stuck' && stuck !== undefined && stuck !== null && !STUCK_REASONS.includes(stuck))
+    return `unknown stuck reason "${stuck}" (${STUCK_REASONS.join(', ')})`;
   if (from === to) return null;
   if (!(FLOW[from] ?? []).includes(to)) return `${task.key}: ${from} → ${to} is not a step of the flow`;
   if (to === 'running' && !task.props.approved) return `${task.key}: no approved plan (step 2c)`;
+  const open = (task.subtasks ?? []).filter((s) => s.status !== 'done');
+  if (to === 'done' && open.length) return `${task.key}: subtasks not done: ${open.map((s) => s.key).join(', ')}`;
   return null;
 }
+
+// The fix budget: a parent may have `limit` fix subtasks; asking for one more sends the parent stuck (retries).
+export const retryBudget = (fixCount, limit = 2) => ({ ok: fixCount < limit, retries: Math.min(fixCount, limit) });
 
 const PRIO = { urgent: 0, high: 1, medium: 2, low: 3 };
 const KIND = { bug: 0, enh: 1, exp: 2 };
@@ -36,13 +52,15 @@ export const byBoardOrder = (a, b) =>
 const overlaps = (a, b) => a === b || a.startsWith(b.replace(/\/?$/, '/')) || b.startsWith(a.replace(/\/?$/, '/'));
 const sharedFile = (fa, fb) => fa.find((x) => fb.some((y) => overlaps(x, y)));
 const isWork = (t) => t.props.kind !== 'exp'; // running experiments never block real work
+// Subtasks the developer does not build: replan goes to the planner, report and question to the manager.
+const notDeveloperWork = (t) => ['replan', 'report', 'question'].includes(t.props.sub);
 
 // Step 3: which new/queued tasks can start now, in order, and why the others wait. Picks are simulated as running,
 // so two ready notes in one area do not both come back startable.
 export function startable(tasks) {
   const byKey = new Map(tasks.map((t) => [t.key, t]));
   const running = tasks.filter((t) => t.props.status === 'running');
-  const candidates = tasks.filter((t) => t.props.status === 'new' || t.props.status === 'queued').sort(byBoardOrder);
+  const candidates = tasks.filter((t) => (t.props.status === 'new' || t.props.status === 'queued') && !notDeveloperWork(t)).sort(byBoardOrder);
   const waitAge = (t) => t.props.waiting || '9999';
   const out = [];
   for (const t of candidates) {

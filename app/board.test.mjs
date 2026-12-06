@@ -78,3 +78,42 @@ s.link('p:lesson:ui/shop.gd#1', 'p:file:ui/shop.gd', 'lesson_of');
 s.link('p:file:ui/main.gd', 'p:file:ui/shop.gd', 'depends');
 assert.deepEqual(b.lessons('p', ['ui/shop.gd', 'none.gd']), [{ file: 'ui/shop.gd', lessons: ['round down'], usedBy: ['ui/main.gd'], tests: [] }]);
 console.log('board lessons ok');
+
+// roles R1: subtasks, stuck reasons, the retry budget
+const f1 = b.taskCreate('p', { parent: 'BUG-001', kind: 'fix', title: 'first fix' });
+const f2 = b.taskCreate('p', { parent: 'BUG-001', kind: 'fix', title: 'second fix' });
+assert.deepEqual([f1.key, f2.key], ['BUG-001.1', 'BUG-001.2']);
+assert.deepEqual([f1.kind, f1.sub, f1.parent, f1.area], ['bug', 'fix', 'BUG-001', 'Shop']);
+assert.deepEqual(s.edgesFrom('p:task:BUG-001.1', 'subtask_of').map((e) => e.dst), ['p:task:BUG-001']);
+assert.deepEqual(b.taskGet('p', 'BUG-001').subtasks, [{ key: 'BUG-001.1', status: 'new' }, { key: 'BUG-001.2', status: 'new' }]);
+assert.equal(b.taskGet('p', 'BUG-001').props.retries, 2);
+assert.equal(b.taskCreate('p', { kind: 'bug', title: 'Third' }).key, 'BUG-003'); // subtask keys do not move numbering
+assert.throws(() => b.taskCreate('p', { parent: 'BUG-001', kind: 'bug', title: 'x' }), /subtask's kind/);
+assert.throws(() => b.taskCreate('p', { parent: 'BUG-001.1', kind: 'fix', title: 'x' }), /no subtasks/);
+// parent done only with every subtask done
+b.transition('p', 'BUG-001', 'landed');
+b.transition('p', 'BUG-001', 'testing');
+assert.throws(() => b.transition('p', 'BUG-001', 'done'), /subtasks not done: BUG-001\.1, BUG-001\.2/);
+// the 3rd fix (default limit 2) creates nothing and sends the parent stuck: retries
+const over = b.taskCreate('p', { parent: 'BUG-001', kind: 'fix', title: 'third fix' });
+assert.deepEqual(over, { key: 'BUG-001', status: 'stuck', stuck: 'retries', tried: ['BUG-001.1', 'BUG-001.2'] });
+const par = b.taskGet('p', 'BUG-001');
+assert.deepEqual([par.props.status, par.props.stuck, par.props.retries, par.subtasks.length], ['stuck', 'retries', 2, 2]);
+assert.match(par.props.lastReason, /BUG-001\.1 first fix; BUG-001\.2 second fix/);
+assert.deepEqual(b.inbox('p').stuck.map((x) => [x.key, x.stuck]), [['BUG-001', 'retries']]);
+b.transition('p', 'BUG-001', 'testing');
+assert.equal(b.taskGet('p', 'BUG-001').props.stuck, undefined); // cleared leaving stuck
+assert.throws(() => b.transition('p', 'BUG-001', 'stuck', { stuck: 'bored' }), /unknown stuck reason/);
+b.transition('p', 'BUG-001', 'stuck');
+assert.equal(b.board('p', { status: 'stuck' })[0].stuck, 'user');
+// a project limit of 1: the 2nd fix is over budget
+s.putProject({ id: 'q', root: 'C:/Repos/q', config: { retries: 1 } });
+const e1 = b.taskCreate('q', { kind: 'enh', title: 'E' });
+assert.equal(b.taskCreate('q', { parent: e1.key, kind: 'fix', title: 'f' }).key, 'ENH-001.1');
+assert.equal(b.taskCreate('q', { parent: e1.key, kind: 'fix', title: 'g' }).stuck, 'retries');
+assert.equal(b.taskGet('q', e1.key).props.retries, 1);
+// startable offers a fix subtask and skips a replan one
+const rp = b.taskCreate('q', { parent: e1.key, kind: 'replan', title: 'replan' });
+for (const k of ['ENH-001.1', rp.key]) b.taskUpdate('q', k, { approved: 'x' });
+assert.deepEqual(b.startable('q').map((r) => [r.key, r.ok]), [['ENH-001.1', true]]);
+console.log('board subtasks ok');

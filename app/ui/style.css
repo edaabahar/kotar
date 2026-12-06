@@ -9,6 +9,7 @@
   --accent: #4f46e5; --accent-2: #4338ca; --accent-ink: #ffffff; --accent-soft: #eef0ff;
   --ok: #15803d; --warn: #b45309; --bad: #c62828; --violet: #7c3aed;
   --st-new: var(--gray-4); --st-queued: #6366f1; --st-hold: #d97706; --st-running: #0891b2; --st-merge-pending: #7c3aed; --st-stuck: #dc2626;
+  --st-planning: #64748b; --st-landed: #0d9488; --st-testing: #2563eb;
   --scrim: rgb(15 16 20 / .45);
   /* chart categories, in fixed order (validated: CVD and normal-vision separation, light and dark) */
   --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c5: #ee7fac; --c6: #008a17; --c-other: var(--gray-4);
@@ -30,6 +31,7 @@
   --accent: #8b8ef7; --accent-2: #a5a8fa; --accent-ink: var(--gray-9); --accent-soft: #2b2c4f;
   --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --violet: #a78bfa;
   --st-new: var(--gray-4); --st-queued: #818cf8; --st-hold: #f59e0b; --st-running: #22d3ee; --st-merge-pending: #a78bfa; --st-stuck: #f87171;
+  --st-planning: #94a3b8; --st-landed: #2dd4bf; --st-testing: #60a5fa;
   --scrim: rgb(0 0 0 / .6);
   --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c6: #0aac23; --c-other: var(--gray-5);
   --shadow-1: 0 1px 2px rgb(0 0 0 / .35);
@@ -119,6 +121,7 @@ dialog.ask h2 { margin-top: 0; }
 .col { --st: var(--st-new); min-height: 160px; padding: var(--sp-2); background: var(--surface-2); border: 1px solid var(--line); border-top: 3px solid var(--st); border-radius: var(--r-md); transition: background-color var(--ease), border-color var(--ease); }
 .col.st-queued { --st: var(--st-queued); } .col.st-hold { --st: var(--st-hold); } .col.st-running { --st: var(--st-running); }
 .col.st-merge-pending { --st: var(--st-merge-pending); } .col.st-stuck { --st: var(--st-stuck); }
+.col.st-planning { --st: var(--st-planning); } .col.st-landed { --st: var(--st-landed); } .col.st-testing { --st: var(--st-testing); }
 .col.over { background: var(--accent-soft); border-color: var(--accent); }
 .col-h { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-2); }
 .col-h::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--st); }

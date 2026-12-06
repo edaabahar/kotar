@@ -1,5 +1,6 @@
 // The board MCP's tools and its JSON-RPC handler, shared by the stdio server (server.mjs) and the daemon's /mcp.
 import { boardService } from '../board.mjs';
+import { STATUSES, STUCK_REASONS } from '../rules.mjs';
 import { kgService } from '../kg.mjs';
 import { wakes, line } from '../serve/wake.mjs';
 
@@ -33,8 +34,8 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       (a) => board.board(proj(a), a)),
     tool('task_get', 'One task: props (sections, plan, flags), ver, blockedBy, blocks, files, group, related.', { ...PROJECT, ...KEY }, ['key'],
       (a) => board.taskGet(proj(a), a.key)),
-    tool('task_create', 'Record a new task (status new); returns its key.',
-      { ...PROJECT, kind: str('bug, enh or exp.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
+    tool('task_create', 'Record a new task (status new); returns its key. With parent: a subtask <PARENT>.<n>; a fix past the retry budget (config.retries, default 2) creates nothing and returns the parent stuck (retries).',
+      { ...PROJECT, kind: str('bug, enh or exp; with parent the subtask kind: replan, fix, report or question.'), parent: str('Parent task key: makes a subtask.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
         sections: obj('Sections by name: Symptom / Request / Question, Guidance ...'), files: arr('Paths it likely touches.'), blockedBy: arr('Task keys.') },
       ['kind', 'title'], (a) => board.taskCreate(proj(a), a, actor)),
     tool('task_update', 'Change fields (not status); `sections` merges per section. Pass `ver` from task_get to refuse a stale write.',
@@ -45,9 +46,11 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
         if (a.blockedBy) board.setBlockedBy(p, a.key, a.blockedBy, actor);
         return a.patch ? board.taskUpdate(p, a.key, a.patch, { ver: a.ver, actor }) : board.taskGet(p, a.key);
       }),
-    tool('task_transition', 'Move a task along the flow (new, queued, hold, running, merge-pending, done, stuck). Refused when the flow or a rule forbids it (running needs an approved plan).',
-      { ...PROJECT, ...KEY, to: str('Target status.'), reason: str('Why (kept as lastReason).'), ver: { type: 'integer' }, fields: obj('Fields set with it, e.g. {session, branch}.') },
-      ['key', 'to'], (a) => board.transition(proj(a), a.key, a.to, { reason: a.reason, ver: a.ver, fields: a.fields, actor })),
+    tool('task_transition', `Move a task along the flow (${STATUSES.join(', ')}). Refused when the flow or a rule forbids it (running needs an approved plan; done needs every subtask done).`,
+      { ...PROJECT, ...KEY, to: str('Target status.'), reason: str('Why (kept as lastReason).'),
+        stuck: { type: 'string', enum: STUCK_REASONS, description: 'Why it is stuck, going to stuck (default user); cleared when it leaves stuck.' },
+        ver: { type: 'integer' }, fields: obj('Fields set with it, e.g. {session, branch}.') },
+      ['key', 'to'], (a) => board.transition(proj(a), a.key, a.to, { reason: a.reason, ver: a.ver, fields: a.fields, stuck: a.stuck, actor })),
     tool('plan_set', 'Write the plan (step 2b) and its short version (step 2c); clears an earlier approval.',
       { ...PROJECT, ...KEY, plan: str('Plan text (Intent, Right way, Shortcuts ruled out, Scope, Approach, Done when, Risks).'), tests: str('Tests text (Run, New, Budget).'),
         short: str('The 15-line short plan.'), files: arr('Files in scope.'), size: str('S, M or L.'), risk: str('low, normal or high.'), needs: arr('Resources.'),
