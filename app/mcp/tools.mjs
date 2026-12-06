@@ -38,6 +38,9 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       { ...PROJECT, kind: str('bug, enh or exp; with parent the subtask kind: replan, fix, report or question.'), parent: str('Parent task key: makes a subtask.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
         sections: obj('Sections by name: Symptom / Request / Question, Guidance ...'), files: arr('Paths it likely touches.'), blockedBy: arr('Task keys.') },
       ['kind', 'title'], (a) => board.taskCreate(proj(a), a, actor)),
+    tool('task_rename', 'Give a task (and its subtasks) a new key; the old key stays as an alias. For a key two machines both used.',
+      { ...PROJECT, ...KEY, to: str('New key, e.g. ENH-003.'), reason: str('Why.') }, ['key', 'to'],
+      (a) => board.renameTask(proj(a), a.key, a.to, { actor, reason: a.reason })),
     tool('task_update', 'Change fields (not status); `sections` merges per section. Pass `ver` from task_get to refuse a stale write.',
       { ...PROJECT, ...KEY, patch: obj('Fields to set; null removes one.'), ver: { type: 'integer' }, files: arr('Replace the touched files.'), blockedBy: arr('Replace the blockers.') },
       ['key'], (a) => {

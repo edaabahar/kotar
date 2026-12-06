@@ -1,6 +1,7 @@
 // The board service: what the MCP server (and later the daemon and UI) call. Every write goes through the store,
 // so it is an event; every rule comes from rules.mjs.
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { nodeId } from './store/store.mjs';
 import { transitionError, startable as startableRule, byBoardOrder, checkpointDue, mergePlan, SUB_KINDS, retryBudget, CLAIM_ROLES, silent } from './rules.mjs';
 import { mergeState } from './git.mjs';
@@ -11,6 +12,20 @@ import { facts } from '../skills/kotar/scripts/review.mjs';
 const PREFIX = { bug: 'BUG', enh: 'ENH', exp: 'EXP' };
 const now = () => new Date().toISOString();
 const msOf = (t) => (typeof t === 'number' ? t : t instanceof Date ? t.getTime() : Date.parse(t));
+const KEY_RE = /\b(BUG|ENH|EXP)-(\d+)\b/g;
+
+// The highest task number per prefix that the repo's git history names (subjects and bodies on every ref). Another
+// machine's board may not be synced here, but its work reaches the commits, so new keys never reuse its numbers.
+export function gitKeyMax(root) {
+  const out = { BUG: 0, ENH: 0, EXP: 0 };
+  if (!root) return out;
+  let log = '';
+  try {
+    log = execFileSync('git', ['-C', root, 'log', '--all', '--format=%s%n%b'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+  } catch { return out; } // no repo (yet): the db alone numbers
+  for (const m of log.matchAll(KEY_RE)) out[m[1]] = Math.max(out[m[1]], Number(m[2]));
+  return out;
+}
 
 export function boardService(store) {
   const tid = (project, key) => nodeId(project, 'task', key);
@@ -51,6 +66,13 @@ export function boardService(store) {
   };
   // A key's number; a subtask key (BUG-001.2) is not a top-level number.
   const topNum = (key) => (/^[A-Z]+-\d+$/.test(key) ? Number(key.split('-')[1]) : 0);
+  // The next free top-level key for a prefix: past every key and alias in the db and every key git history names.
+  const nextKey = (project, prefix) => {
+    const used = store.nodes(project, 'task').flatMap((n) => [n.key, ...(n.props.alias ?? [])])
+      .filter((k) => k.startsWith(`${prefix}-`)).map(topNum);
+    const max = Math.max(0, ...used, gitKeyMax(store.project(project)?.root)[prefix] ?? 0);
+    return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+  };
 
   const svc = {
     // A project by id, or the one whose root holds `cwd` (a worktree under <root>/.claude/worktrees counts).
@@ -96,9 +118,8 @@ export function boardService(store) {
       area ??= '';
       priority ??= 'medium';
       return store.tx(() => {
-        const nums = store.nodes(project, 'task').filter((n) => n.props.kind === kind).map((n) => topNum(n.key));
-        const key = `${PREFIX[kind]}-${String(Math.max(0, ...nums) + 1).padStart(3, '0')}`;
-        const n = store.putNode({ project, kind: 'task', key, props: { kind, title, status: 'new', priority, area, sections, created: now() } }, { actor });
+        const key = nextKey(project, PREFIX[kind]);
+        const n = store.putNode({ project, kind: 'task', key, props: { kind, title, status: 'new', priority, area, sections, created: now(), origin: store.host } }, { actor });
         if (area) store.link(n.id, nodeId(project, 'area', area), 'in_area', { actor });
         svc.setFiles(project, key, files, actor);
         store.setLinks(n.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
@@ -126,7 +147,7 @@ export function boardService(store) {
         const n = Math.max(0, ...children.map((c) => Number(c.key.slice(pkey.length + 1)) || 0)) + 1;
         const key = `${pkey}.${n}`;
         const props = { kind: p.props.kind, sub, parent: pkey, title, status: 'new', priority: priority ?? p.props.priority ?? 'medium',
-          area: area ?? p.props.area ?? '', sections, created: now() };
+          area: area ?? p.props.area ?? '', sections, created: now(), origin: store.host };
         const c = store.putNode({ project, kind: 'task', key, props }, { actor });
         store.link(c.id, p.id, 'subtask_of', { actor });
         if (props.area) store.link(c.id, nodeId(project, 'area', props.area), 'in_area', { actor });
@@ -134,6 +155,40 @@ export function boardService(store) {
         store.setLinks(c.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
         if (sub === 'fix') store.patchNode(p.id, { retries: children.filter((x) => x.props.sub === 'fix').length + 1 }, { actor });
         return brief(store.getNode(c.id));
+      });
+    },
+
+    // Who made a task and when: `created` plus the host it was made on. Two machines that pick the same key for
+    // different tasks are told apart by it. Older tasks without `origin` take the host of their first put (a put
+    // replayed by sync names the host in its actor).
+    identity(n) {
+      if (n.props.origin && n.props.created) return `${n.props.created}|${n.props.origin}`;
+      const put = store.eventsFor(n.id, 'node.put')[0];
+      const host = n.props.origin ?? (put?.actor?.startsWith('sync:') ? put.actor.slice(5) : put?.host ?? store.host);
+      return `${n.props.created ?? put?.at ?? ''}|${host}`;
+    },
+    nextKey,
+
+    // Gives a task (and its subtasks) a new key: the node moves with its props and every edge, the old key is kept
+    // in props.alias (commits and notes may still name it), and a task.rename event records the move. Its earlier
+    // events stay on the old id.
+    renameTask(project, from, to, { actor = 'kotar', reason = '' } = {}) {
+      if (from === to) return brief(task(project, from));
+      return store.tx(() => {
+        const n = task(project, from);
+        if (store.getNode(tid(project, to))) throw new Error(`${to} already exists in ${project}`);
+        const props = { ...n.props, alias: [...new Set([...(n.props.alias ?? []), from])] };
+        const m = store.putNode({ project, kind: 'task', key: to, props }, { actor });
+        for (const e of store.edgesFrom(n.id)) if (e.dst !== n.id) store.link(m.id, e.dst, e.kind, { props: e.props, weight: e.weight, actor });
+        for (const e of store.edgesTo(n.id)) if (e.src !== n.id) store.link(e.src, m.id, e.kind, { props: e.props, weight: e.weight, actor });
+        const kids = store.edgesTo(m.id, 'subtask_of').map((e) => store.getNode(e.src)).filter(Boolean);
+        store.delNode(n.id, { actor });
+        store.record(project, m.id, 'task.rename', { from, to, reason }, { actor });
+        for (const c of kids) {
+          store.patchNode(c.id, { parent: to }, { actor });
+          if (c.key.startsWith(`${from}.`)) svc.renameTask(project, c.key, `${to}${c.key.slice(from.length)}`, { actor, reason });
+        }
+        return brief(store.getNode(m.id));
       });
     },
 

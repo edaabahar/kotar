@@ -17,12 +17,12 @@ git('update-ref', 'refs/kotar/verified', 'HEAD');
 git('checkout', '-qb', 'w');
 git('commit', '-q', '--allow-empty', '-m', 'work');
 git('checkout', '-q', 'main');
-git('merge', '-q', '--no-ff', '-m', 'Merge BUG-001', 'w');
 
 const store = openStore(':memory:', { host: 'test' });
 store.putProject({ id: 'p', root });
 const b = boardService(store);
-b.taskCreate('p', { kind: 'bug', title: 'Price', area: 'Shop' });
+b.taskCreate('p', { kind: 'bug', title: 'Price', area: 'Shop' }); // before its merge names BUG-001 in git history
+git('merge', '-q', '--no-ff', '-m', 'Merge BUG-001', 'w');
 b.planSet('p', 'BUG-001', { plan: 'x', risk: 'high' });
 
 const s = await startServer({ store, port: 0, token: 't0k', tick: { tail: 20, beats: 1e6, git: 1e6, time: 1e6, sync: 1e6 } });

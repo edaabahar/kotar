@@ -77,7 +77,7 @@ Optimistic concurrency: every node has `ver`; a write names the `ver` it read an
 
 | Group | Tools |
 |---|---|
-| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_transition(status, reason, stuck)` |
+| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_rename(key, to)`, `task_transition(status, reason, stuck)` |
 | Rules (in code) | `startable(project)` (step 3 + waiting order), `checkpoint_due`, `merge_plan` (risk rules) |
 | Plan | `plan_set`, `plan_approve` |
 | User | `question_ask`, `inbox`, `intents_pull`, `intents_ack` |
@@ -145,6 +145,15 @@ kg_close(s, useful:[n3,n12], irrelevant:[n9], conclusion:"...", write?)  → fee
   (`git push origin refs/kotar/state`); independent of `Push:` for main.
 - Other machine: `git fetch origin refs/kotar/state:refs/kotar/state`, then import. Events carry host + seq, so
   ones already in are skipped; a field changed on both sides: last writer wins.
+- **Task keys on two machines:** each machine numbers its own tasks, so keys can clash. New keys start past every
+  key in the db, every alias and every `BUG-/ENH-/EXP-` number git history names (`gitKeyMax`: another machine's
+  work reaches the commits before its board does). On import a task is known by its identity (`created` + `origin`
+  host, never changed): a put of a task already here lands on it; a task made on the sending host goes under the key
+  that host settled on; a key held by another task stays with the one created first (tie: the smaller host name)
+  and the other moves to the next free key (past this db, git history and the sender's keys) with the old key in
+  `alias`. A local loser is renamed with exported events (`task_rename`), so both machines end with the same keys;
+  other events of that host are mapped to the local ids (meta `map:`), and the delete that ends a rename there is
+  not replayed.
 - **Network first:** one machine's daemon is the hub and also serves MCP over HTTP (`/mcp`); others add that URL.
   LAN: listen on `0.0.0.0:4747` (opt-in). Remote: ngrok in front, with ngrok's own auth on top.
 - Security: localhost only by default; LAN and ngrok are explicit settings; a token on every request.

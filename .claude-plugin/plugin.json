@@ -1,6 +1,6 @@
 {
   "name": "kotar",
-  "version": "0.31.8",
+  "version": "0.31.9",
   "description": "Obsidian bug, enhancement & experiment boards: record notes, fix in parallel side sessions, merge into local main. Shows a live task counter.",
   "hooks": ["./hooks/hooks.json"],
   "mcpServers": {

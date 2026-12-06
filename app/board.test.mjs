@@ -173,4 +173,22 @@ assert.equal(b.landHolder('c'), null);
 assert.equal(b.landLock('c', { session: 'C' }).lock.session, 'C');
 assert.equal(b.releaseSilent('c', { now: min(11) }).find((r) => r.lock).session, 'C');
 assert.equal(b.landHolder('c'), null);
+// Rename: a key two machines both used moves on; the task keeps its edges, subtasks and the old key as an alias.
+{
+  const r = b.taskCreate('c', { kind: 'enh', title: 'to move', files: ['a.js'] });
+  const sub = b.taskCreate('c', { parent: r.key, kind: 'fix', title: 'its fix' });
+  const dep = b.taskCreate('c', { kind: 'enh', title: 'waits on it', blockedBy: [r.key] });
+  const moved = b.renameTask('c', r.key, 'ENH-090', { reason: 'test' });
+  assert.equal(moved.key, 'ENH-090');
+  const t = b.taskGet('c', 'ENH-090');
+  assert.deepEqual(t.props.alias, [r.key]);
+  assert.deepEqual(t.files, ['a.js']);
+  assert.deepEqual(t.subtasks.map((x) => x.key), ['ENH-090.1']);
+  assert.equal(b.taskGet('c', 'ENH-090.1').props.parent, 'ENH-090');
+  assert.deepEqual(b.taskGet('c', dep.key).blockedBy, ['ENH-090']);
+  assert.throws(() => b.taskGet('c', r.key));
+  assert.throws(() => b.renameTask('c', dep.key, 'ENH-090'), /already exists/);
+  assert.equal(b.taskCreate('c', { kind: 'enh', title: 'after' }).key, 'ENH-091'); // past the moved key
+  void sub;
+}
 console.log('board claims ok');
