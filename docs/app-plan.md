@@ -82,6 +82,7 @@ Optimistic concurrency: every node has `ver`; a write names the `ver` it read an
 | Plan | `plan_set`, `plan_approve` |
 | User | `question_ask`, `inbox`, `intents_pull`, `intents_ack` |
 | Session | `session_heartbeat`, `time_mark`, `test_result` |
+| Roles | `task_claim(session, role)`, `task_release`, `land_lock(session, task)`, `land_unlock`: a claim `{session, role, since}` in task props, the land lock as node `lock:land`, one planner per project; a holder silent past `config.claimSilenceMin` (default 10 min, read from its `session.heartbeat` events) is taken over, and the daemon's sweep frees it (planning → new, running → queued) and wakes the orchestrator |
 | Graph | today's `graph_*`, `kg_open`, `kg_steer`, `kg_path`, `kg_get`, `kg_close`, `report(time)` |
 
 The server refuses invalid transitions (a task without an approved plan cannot go `running`), so about half of
@@ -149,6 +150,8 @@ kg_close(s, useful:[n3,n12], irrelevant:[n9], conclusion:"...", write?)  → fee
 - Security: localhost only by default; LAN and ngrok are explicit settings; a token on every request.
 - Two hosts at once: the lease shows the other host; the kotar session only warns ("managed on `<host>`, last seen
   20 s ago"). No takeover, no merge logic.
+- Known limit: claims and the land lock judge liveness from heartbeats in this db. A session on another host
+  beats into its own db, which arrives here only with sync, so its claim can look silent here and be taken over.
 
 ## Dashboard
 

@@ -95,6 +95,7 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     const now = Date.now();
     for (const p of store.projects()) {
       derive(p.id); // a lease that stopped renewing turns from live to gone here
+      board.releaseSilent(p.id, { now }, 'kotar-serve'); // claims and the land lock of silent sessions (their events wake)
       for (const t of store.nodes(p.id, 'task').filter((n) => ['running', 'merge-pending'].includes(n.props.status))) {
         const last = store.eventsFor(t.id).at(-1);
         const age = now - Date.parse(last?.at ?? t.updated_at);

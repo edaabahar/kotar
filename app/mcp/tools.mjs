@@ -1,6 +1,6 @@
 // The board MCP's tools and its JSON-RPC handler, shared by the stdio server (server.mjs) and the daemon's /mcp.
 import { boardService } from '../board.mjs';
-import { STATUSES, STUCK_REASONS } from '../rules.mjs';
+import { STATUSES, STUCK_REASONS, CLAIM_ROLES } from '../rules.mjs';
 import { kgService } from '../kg.mjs';
 import { wakes, line } from '../serve/wake.mjs';
 
@@ -90,6 +90,15 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('session_heartbeat', "A side session's sign of life: its state (working, testing, waiting, reporting) and a short note.",
       { ...PROJECT, session: str('local_… id.'), task: str('Task key.'), state: str('State.'), note: str('One line.') }, ['session'],
       (a) => board.heartbeat(proj(a), a, actor)),
+    tool('task_claim', `Claim a task for a session in a role (${CLAIM_ROLES.join(', ')}). Refused while another session holds a live claim (one silent past config.claimSilenceMin, default 10 min, is taken over); one planner per project at a time. Liveness comes from session_heartbeat.`,
+      { ...PROJECT, ...KEY, session: str('local_… id.'), role: { type: 'string', enum: CLAIM_ROLES, description: 'The role it works in.' } }, ['key', 'session', 'role'],
+      (a) => board.claim(proj(a), a.key, { session: a.session, role: a.role }, actor)),
+    tool('task_release', "Drop a task's claim (its holder only).", { ...PROJECT, ...KEY, session: str('local_… id of the holder.') }, ['key', 'session'],
+      (a) => board.release(proj(a), a.key, { session: a.session }, actor)),
+    tool('land_lock', "Take the project's land lock before landing on main: one holder; refused while another session holds it live (a silent one is taken over).",
+      { ...PROJECT, session: str('local_… id.'), task: str('Task key being landed.') }, ['session'], (a) => board.landLock(proj(a), { session: a.session, task: a.task }, actor)),
+    tool('land_unlock', "Free the project's land lock (its holder only).", { ...PROJECT, session: str('local_… id of the holder.') }, ['session'],
+      (a) => board.landUnlock(proj(a), { session: a.session }, actor)),
     tool('kg_open', 'Start a steered search of the project graph (tasks, files, areas, principles). Returns seeds with handles and the edges each can expand.',
       { ...PROJECT, query: str('What you look for: words, a task key, a file path.'), budget: { type: 'integer', description: 'Steps before it says stop (default 8).' }, kinds: arr('Only these node kinds.') },
       ['query'], (a) => kg.open(proj(a), a.query, a)),
