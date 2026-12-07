@@ -33,8 +33,11 @@ The script: `node --experimental-sqlite --no-warnings <this skill's directory>/.
    Then the local tasks are `#N` (the old key stays an alias), sub-issues and dependencies are linked, and
    `.claude/kotar.md` says `- Store: github` and `- GitHub: owner/repo`, committed in the project. If some final
    pushes failed it ends with `done: false` and the board stays on its old store: run it again. Options it does not
-   know, or a `--limit` that is not a whole number, stop it before anything is sent.
-5. Ask the user to push that commit (kotar never pushes unless `Push: yes`).
+   know, or a `--limit` that is not a whole number, stop it before anything is sent. The same commit adds GitHub
+   issue templates (`.github/ISSUE_TEMPLATE/bug.md`, `enhancement.md`, `experiment.md`; files already there are
+   kept), so "New issue" on github.com opens an issue kotar reads as a task of that kind.
+5. Ask the user to push that commit (kotar never pushes unless `Push: yes`): the templates show on GitHub only once
+   it is on the default branch.
 6. **Other machines:** `git pull` the project, update the plugin; their first pull (the daemon, or any `board` read)
    fills their db from the issues. No db sync is needed for tasks any more.
 
@@ -47,7 +50,10 @@ The script: `node --experimental-sqlite --no-warnings <this skill's directory>/.
   and `startable` pull first when the last pull is older than 60 s; every task write pushes right after.
 - **The user on GitHub:** edits to the title, labels, body or state, and comments, come back on the next pull and
   wake the orchestrator like a dashboard edit. A comment is added to **Guidance** (`<login> <date>: <text>`). An issue
-  someone opens on GitHub becomes a task (`new`). Closing an issue makes the task `done`; reopening a done one makes it
+  someone opens on GitHub becomes a task (`new`); the issue templates (Bug, Enhancement, Experiment) give it its kind
+  label and section headings. A board moved before kotar 0.32.1 gets the templates by running the plain
+  `... migrate.mjs <project>` again (then it only creates a missing kind label on GitHub and commits the missing
+  templates). Closing an issue makes the task `done`; reopening a done one makes it
   `stuck: user`. A task changed on both sides keeps GitHub's fields; the local status change is kept when the flow
   allows it, else the task goes `stuck: user` with both versions in Guidance.
 - Bodies past GitHub's 65,536-character limit keep their longest sections in kotar's own comments

@@ -8,7 +8,7 @@ import { openStore, nodeId } from '../store/store.mjs';
 import { boardService } from '../board.mjs';
 import { ghClient } from './gh.mjs';
 import { fakeGitHub } from './fake.mjs';
-import { migrate, setStoreLines, byKey, parseArgs } from './migrate.mjs';
+import { migrate, setStoreLines, byKey, parseArgs, ISSUE_TEMPLATES } from './migrate.mjs';
 
 // a project root with a git repo and its kotar.md
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kotar-migrate-'));
@@ -45,6 +45,7 @@ const out = (l) => lines.push(l);
 const dry = await migrate(s, 'dh', { repo: 'eda/dh', dryRun: true, client, out });
 assert.equal(fake.calls.length, 0);
 assert.match(lines[0], /dry run: nothing is sent/);
+assert.match(lines[2], /^issue templates \(added if missing, committed\): \.github\/ISSUE_TEMPLATE\/bug\.md, \.github\/ISSUE_TEMPLATE\/enhancement\.md, \.github\/ISSUE_TEMPLATE\/experiment\.md$/);
 assert.match(lines[1], /^labels \(created if missing\): area: Dünya, bug, enhancement, experiment, priority: low, priority: medium, status: done, status: new$/);
 assert.match(lines.find((l) => l.startsWith('BUG-002')), /closed Lamp too big {2}\[area: Dünya, bug, priority: medium, status: done\]/);
 assert.match(lines.find((l) => l.startsWith('BUG-010')), /\(\+1 overflow section\)/);
@@ -104,6 +105,23 @@ assert.deepEqual(b.github.dirty('dh'), []);
 const before = fake.writes().length;
 r = await migrate(s, 'dh', { repo: 'eda/dh', client, out });
 assert.deepEqual([r.created, r.renamed, r.pushed, r.done], [0, 0, 0, true]);
+assert.equal(fake.writes().length, before);
+
+// issue templates: one per kind, labelled with its kind, committed with kotar.md
+const tpl = (f) => path.join(root, '.github', 'ISSUE_TEMPLATE', f);
+assert.deepEqual(ISSUE_TEMPLATES, ['bug.md', 'enhancement.md', 'experiment.md']);
+for (const [f, label, sec] of [['bug.md', 'bug', 'Symptom'], ['enhancement.md', 'enhancement', 'Request'], ['experiment.md', 'experiment', 'Measure']])
+  assert.match(fs.readFileSync(tpl(f), 'utf8'), new RegExp(`^labels: ${label}$[\\s\\S]*^## ${sec}$`, 'm'));
+assert.match(git('show', '--name-only', '--format=', 'HEAD~0'), /\.github\/ISSUE_TEMPLATE\/bug\.md/);
+// a repo moved before templates existed, or one whose own template differs: a rerun adds the missing ones only
+git('rm', '-q', '.github/ISSUE_TEMPLATE/experiment.md');
+fs.writeFileSync(tpl('bug.md'), '---\nname: Ours\n---\n');
+git('commit', '-qam', 'own bug template');
+r = await migrate(s, 'dh', { repo: 'eda/dh', client, out });
+assert.deepEqual([r.done, r.templates, r.committed], [true, ['.github/ISSUE_TEMPLATE/experiment.md'], true]);
+assert.equal(fs.readFileSync(tpl('bug.md'), 'utf8'), '---\nname: Ours\n---\n');
+assert.equal(git('log', '-1', '--format=%s').trim(), 'kotar: GitHub issue templates for the board');
+assert.equal(git('status', '--porcelain'), '');
 assert.equal(fake.writes().length, before);
 
 // another machine: an empty db fills from the issues on its first pull (which wakes nobody)

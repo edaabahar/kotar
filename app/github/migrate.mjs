@@ -8,7 +8,8 @@
 // One issue per task in key order (done ones closed), each with `<!-- kotar:key=<old key> -->`; `gh:map:` in meta after
 // each, so a stopped run resumes (meta, or the marker found in the repo's issues) and never duplicates. When every
 // task has its issue: local keys become #N (old key as alias), the bodies, sub-issues and dependencies are pushed,
-// and `.claude/kotar.md` gets `Store: github` and `GitHub:` (committed, for the user to push).
+// and `.claude/kotar.md` gets `Store: github` and `GitHub:`, the project gets `.github/ISSUE_TEMPLATE/` (one per kind,
+// files already there kept); both committed, for the user to push. A rerun on a moved project adds missing templates.
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
@@ -16,7 +17,25 @@ import { fileURLToPath } from 'url';
 import { openStore, nodeId } from '../store/store.mjs';
 import { boardService } from '../board.mjs';
 import { ghClient } from './gh.mjs';
-import { toIssue, isIssueKey, LINK_KINDS, markerOf } from './map.mjs';
+import { toIssue, isIssueKey, LINK_KINDS, markerOf, KIND_LABEL } from './map.mjs';
+
+// GitHub issue templates (one per kind, labelled with the kind) so an issue opened on github.com arrives in kotar's
+// shape. Copied into the project's `.github/ISSUE_TEMPLATE/` when the board moves; a file already there is kept.
+const TEMPLATE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates', 'github', 'ISSUE_TEMPLATE');
+export const ISSUE_TEMPLATES = fs.readdirSync(TEMPLATE_DIR).filter((f) => f.endsWith('.md')).sort();
+// The templates the project lacks, written; their repo paths.
+export function addIssueTemplates(root) {
+  const added = [];
+  for (const f of ISSUE_TEMPLATES) {
+    const rel = path.posix.join('.github', 'ISSUE_TEMPLATE', f);
+    const to = path.join(root, rel);
+    if (fs.existsSync(to)) continue;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(TEMPLATE_DIR, f), to);
+    added.push(rel);
+  }
+  return added;
+}
 // Key order: prefix, then number, a subtask after its parent (BUG-002 < BUG-002.1 < BUG-010).
 const parts = (k) => { const m = k.match(/^([A-Z]+)-(\d+)(?:\.(\d+))?$/); return m ? [m[1], Number(m[2]), Number(m[3] ?? 0)] : [k, 0, 0]; };
 export const byKey = (a, b) => { const x = parts(a); const y = parts(b); return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1] || x[2] - y[2]; };
@@ -43,12 +62,14 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
   const pending = all.filter((n) => !isIssueKey(n.key)).sort((a, b) => byKey(a.key, b.key));
   const recordOf = (n) => ({ key: n.key, props: n.props, links: Object.fromEntries(LINK_KINDS.map((k) => [k, store.edgesFrom(n.id, k).map((e) => e.dst.split(':').slice(2).join(':'))])) });
   const issues = new Map(pending.map((n) => [n.key, toIssue(recordOf(n))]));
-  const labels = [...new Set([...issues.values()].flatMap((i) => i.labels))].sort();
+  // the kind labels always: the issue templates put them on issues opened on GitHub
+  const labels = [...new Set([...Object.values(KIND_LABEL), ...[...issues.values()].flatMap((i) => i.labels)])].sort();
   const summary = { project, repo, tasks: all.length, toMove: pending.length, created: 0, resumed: 0, renamed: 0, closed: 0 };
 
   if (dryRun) {
     out(`kotar migrate ${project} -> github.com/${repo} (dry run: nothing is sent)`);
     out(`labels (created if missing): ${labels.join(', ')}`);
+    out(`issue templates (added if missing, committed): ${ISSUE_TEMPLATES.map((f) => `.github/ISSUE_TEMPLATE/${f}`).join(', ')}`);
     let open = 0;
     let closed = 0;
     for (const n of pending) {
@@ -114,21 +135,30 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
     out(`${pushed.failed.length} pushes failed (${pushed.failed[0].key}: ${pushed.failed[0].error}); the board stays on its old store. Run again.`);
     return { ...summary, done: false };
   }
-  // the project now reads its board from GitHub
+  // the project now reads its board from GitHub; issue templates so the GitHub UI opens issues in kotar's shape
   if (p.root && fs.existsSync(p.root)) {
+    const files = [];
     const f = path.join(p.root, '.claude', 'kotar.md');
     const before = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
     const after = setStoreLines(before, repo);
     if (after !== before) {
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, after);
-      if (commit) {
-        try {
-          execFileSync('git', ['-C', p.root, 'add', '.claude/kotar.md'], { stdio: 'ignore' });
-          execFileSync('git', ['-C', p.root, 'commit', '-q', '-m', `kotar: the board moves to GitHub Issues (Store: github, ${repo})`, '--', '.claude/kotar.md'], { stdio: 'ignore' });
-          summary.committed = true;
-        } catch (e) { summary.committed = `not committed: ${e.message.split('\n')[0]}`; }
-      }
+      files.push('.claude/kotar.md');
+    }
+    const templates = addIssueTemplates(p.root);
+    if (templates.length) {
+      summary.templates = templates;
+      out(`issue templates added: ${templates.join(', ')}`);
+    }
+    files.push(...templates);
+    if (files.length && commit) {
+      const msg = files.includes('.claude/kotar.md') ? `kotar: the board moves to GitHub Issues (Store: github, ${repo})` : 'kotar: GitHub issue templates for the board';
+      try {
+        execFileSync('git', ['-C', p.root, 'add', '--', ...files], { stdio: 'ignore' });
+        execFileSync('git', ['-C', p.root, 'commit', '-q', '-m', msg, '--', ...files], { stdio: 'ignore' });
+        summary.committed = true;
+      } catch (e) { summary.committed = `not committed: ${e.message.split('\n')[0]}`; }
     }
   }
   store.putProject({ ...store.project(project), config: { ...store.project(project).config, store: 'github', github: repo } });

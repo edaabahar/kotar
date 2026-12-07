@@ -117,6 +117,10 @@ function split(body) {
   return { text, hidden, mark };
 }
 
+// A body written on GitHub: the issue templates' `<!-- hint -->` comments are not the user's text (kotar's own
+// markers stay).
+const stripHints = (t) => t.replace(/<!--(?! kotar)[\s\S]*?-->/g, '').replace(/^\n+/, '').replace(/\s+$/, '');
+
 // Sections from the body. kotar's own bodies split on their section markers only (exact text); a body without them
 // (an issue made on GitHub) splits on every `## ` line. Text before the first section is the Request.
 function sectionsOf(text) {
@@ -124,13 +128,13 @@ function sectionsOf(text) {
   const exact = marked.length > 0;
   const heads = exact ? marked : [...text.matchAll(/^## (.+)$/gm)].map((m) => Object.assign(m, { name: m[1] }));
   const out = {};
-  const lead = text.slice(0, heads[0]?.index ?? text.length).trim();
+  const lead = (exact ? text.slice(0, heads[0].index) : stripHints(text.slice(0, heads[0]?.index ?? text.length))).trim();
   if (lead) out.Request = lead;
   heads.forEach((m, i) => {
     const from = m.index + m[0].length + 1;
     const to = i + 1 < heads.length ? heads[i + 1].index : text.length;
     let v = from > to ? '' : text.slice(from, to);
-    v = !exact ? v.replace(/\s+$/, '') : unescSec(i + 1 < heads.length ? v.replace(/\n\n$/, '') : v);
+    v = !exact ? stripHints(v) : unescSec(i + 1 < heads.length ? v.replace(/\n\n$/, '') : v);
     out[m.name] = v;
   });
   return out;

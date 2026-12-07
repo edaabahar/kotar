@@ -48,6 +48,15 @@ task centrally, every machine reads the same thing, and the user can see and ste
 
 Labels that do not exist are created on first use (one colour per family). Unknown labels the user adds are kept.
 
+**Issue templates** (0.32.1): the move adds `.github/ISSUE_TEMPLATE/bug.md`, `enhancement.md` and `experiment.md` to
+the project (from `templates/github/ISSUE_TEMPLATE/`; a file already there is kept) and commits them with the
+`kotar.md` change, so "New issue" on github.com offers Bug / Enhancement / Experiment. Each puts its kind label on the
+issue and has the kind's section headings (`## Symptom`; `## Request`; `## Question` + `## Measure`), so the pull
+reads it as a `new` task of that kind with those sections. The templates' `<!-- hint -->` comments are dropped from
+bodies written on GitHub (kotar's own markers are not). The move always creates the three kind labels. A rerun of
+`migrate.mjs` on a project already moved adds the templates it lacks (its own commit); GitHub shows them once the
+commit is on the default branch.
+
 Built details:
 - A body over GitHub's 65,536 characters moves its longest sections into kotar's own comments
   (`<!-- kotar:section=<name> part=i/n -->`; the body keeps `<!-- kotar:overflow -->` under the heading); a pull puts

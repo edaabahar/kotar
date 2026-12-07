@@ -101,6 +101,13 @@ const marky = { key: '#33', props: { kind: 'enh', title: 'S', status: 'new', sec
   Plan: 'a\n<!-- kotar:sec=Tests -->\n## Tests\nb\n\\<!-- kotar:sec=X -->\n## X', Tests: 't\n<!-- kotar:sec=Y -->\n## Y' } }, links: {} };
 assert.deepStrictEqual(back(toIssue(marky)).props.sections, marky.props.sections);
 
+// an issue opened on GitHub from kotar's issue template: the hints are not the user's text
+const tpl = { title: 'Lamp flickers', labels: [{ name: 'experiment' }], state: 'open',
+  body: '## Question\r\n<!-- The idea to try. -->\r\nDimmer lamps?\r\n\r\n## Measure\r\n<!-- What counts\r\nas yes. -->\r\n- Yes when: fps > 60\r\n' };
+assert.deepStrictEqual([fromIssue(tpl).props.kind, fromIssue(tpl).props.sections], ['exp', { Question: 'Dimmer lamps?', Measure: '- Yes when: fps > 60' }]);
+assert.deepStrictEqual(fromIssue({ ...tpl, body: '<!-- hint -->\nJust text' }).props.sections, { Request: 'Just text' });
+assert.deepStrictEqual(fromIssue({ ...web, body: '## Symptom\n<!-- left as is -->\n' }).props.sections, { Symptom: '' });
+
 assert.equal(labelColour('status: done'), '0e8a16');
 assert.equal(labelColour('experiment'), 'c5def5');
 assert.equal(labelColour('wontfix'), null);
