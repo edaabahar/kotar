@@ -1,11 +1,12 @@
 import type { Counts } from '../types'
 
-// status values come from skills/kotar/SKILL.md: new|queued wait, running|merge-pending run.
+// status values come from skills/kotar/SKILL.md and docs/roles-spec.md: new|queued wait; planning, running,
+// merge-pending, landed and testing are active.
 export const tally = (statuses: string[]): Counts => {
   const c: Counts = { waiting: 0, active: 0, done: 0, stuck: 0 }
   for (const d of statuses) {
     if (d === 'new' || d === 'queued') c.waiting++
-    else if (d === 'running' || d === 'merge-pending') c.active++
+    else if (['planning', 'running', 'merge-pending', 'landed', 'testing'].includes(d)) c.active++
     else if (d === 'done') c.done++
     else if (d === 'stuck') c.stuck++
   }
@@ -37,8 +38,9 @@ export const planReminder = (callsSinceUpdate: number): string | undefined =>
 // A kotar side session: its cwd is a worktree under .claude/worktrees/ of a repo with .claude/kotar.md.
 export const isWorktree = (cwd: string): boolean => /[\\/]\.claude[\\/]worktrees[\\/]/.test(cwd)
 
-// The bridge to `kotar serve` (app/serve): the orchestrator session of a `Store: db` board follows the daemon.
-export const usesDb = (config: string): boolean => /^[\s-]*Store:\s*db\b/m.test(config)
+// The bridge to `kotar serve` (app/serve): the orchestrator session of a `Store: db` board follows the daemon. A
+// `Store: github` board is the same db, kept in step with the repo's issues by the daemon.
+export const usesDb = (config: string): boolean => /^[\s-]*Store:\s*(db|github)\b/m.test(config)
 export const WAKE_DEBOUNCE_MS = 3000
 export const LEASE_EVERY_MS = 20000
 const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()

@@ -15,9 +15,9 @@ Its sections fill in the gaps marked *(config)* below:
 
 - **Board**: board folder, Obsidian vault root, how board changes are committed, whether the list script runs, and
   `Push` (`ask`, `yes` or `no`): whether main is pushed to `origin` after each suite checkpoint (step 5), and
-  `Store` (`vault`, the default, or `db`): where the board lives (**Store: db** below), and `Sessions` (a number,
-  optional): the most side sessions that run at once (step 3). Every session runs its own tests on the same machine,
-  so too many make all of them slower; without the line there is no cap.
+  `Store` (`vault`, the default, `db`, or `github`): where the board lives (**Store: db** and **Store: github**
+  below), and `Sessions` (a number, optional): the most side sessions that run at once (step 3). Every session runs
+  its own tests on the same machine, so too many make all of them slower; without the line there is no cap.
 - **Brief**: extra steps every side session's brief must contain (setup, rules files, tests, lint, screenshots).
 - **Merge**: the full suite, run on main at a checkpoint over the merges collected since the last one (step 5),
   and what to do when it fails. An optional `Light:` line names fast checks (a build, lint or parse check) run right
@@ -81,6 +81,18 @@ List script *(config: Board)*: when enabled, whenever you create a note or chang
 open/done lists in the board notes and the `Board.canvas` overview. Never edit those lists or the canvas by hand.
 Only the main checkout edits the board; side sessions never touch it. After each board change, commit only
 the board from the main checkout *(config: Board, message style)*, so unrelated work is never swept in.
+
+## Store: github (the repo's issues)
+
+`Store: github` (with an optional `GitHub: owner/repo`; default: `origin`) keeps the board as the repo's GitHub
+issues; everything in **Store: db** below still applies, through the same `board` MCP tools, with these differences:
+- **Keys are issue numbers:** `task_create` makes the issue first and returns `#123` (it needs the network); a
+  subtask is its own `#N` and a sub-issue of its parent. Old keys stay as aliases. Commits and branches name `#123`.
+- Every task write is pushed to GitHub right after it (a failure says so in the tool's result and the daemon
+  retries it). Never write issues, labels or comments with a GitHub MCP or `gh` directly: the rules live in kotar.
+- Edits, closes and comments on GitHub come back on the next pull (every 60 s, and before `board`, `task_get`,
+  `startable`) and wake the session like a dashboard edit; a comment lands in **Guidance**.
+- Moving a board there, and its status: `/kotar:sync`.
 
 ## Store: db (the kotar app)
 

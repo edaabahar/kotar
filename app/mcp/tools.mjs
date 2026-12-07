@@ -1,5 +1,6 @@
 // The board MCP's tools and its JSON-RPC handler, shared by the stdio server (server.mjs) and the daemon's /mcp.
 import { boardService } from '../board.mjs';
+import { STATUSES, STUCK_REASONS, CLAIM_ROLES } from '../rules.mjs';
 import { kgService } from '../kg.mjs';
 import { wakes, line } from '../serve/wake.mjs';
 
@@ -12,13 +13,19 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   const tool = (name, description, properties, required, run) =>
     ({ name, description, inputSchema: { type: 'object', properties, required }, run });
   const proj = (a) => board.resolveProject(a.project ?? cwd);
+  // Store: github: these reads pull first when the last pull is stale; these writes push right after.
+  const PULL_FIRST = new Set(['board', 'task_get', 'startable']);
+  const PUSH_AFTER = new Set(['task_create', 'task_rename', 'task_update', 'task_transition', 'plan_set', 'plan_approve', 'kg_close']);
+  const gh = board.github;
   // The orchestrator's watch inside its own turn: wake-worthy events after `since` (now when omitted), or none at
   // the timeout. Reads the store, so it works with or without the daemon (alerts only come from the daemon).
   const waitFor = async (a) => {
     const p = proj(a);
     const since = a.since ?? store.lastSeq();
     const end = Date.now() + Math.min(a.timeout ?? 600, 1800) * 1000;
+    if (gh?.on(p)) await gh.pull(p).catch(() => {}); // GitHub edits since the last pull wake it too
     for (;;) {
+      if (gh?.on(p)) await gh.pullIfStale(p);
       const all = store.eventsSince(since, 5000);
       const events = all.filter((e) => e.project === p && wakes(e));
       if (events.length || Date.now() >= end) return { seq: all.length ? all.at(-1).seq : since, events: events.map((e) => ({ seq: e.seq, line: line(e) })) };
@@ -33,10 +40,13 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       (a) => board.board(proj(a), a)),
     tool('task_get', 'One task: props (sections, plan, flags), ver, blockedBy, blocks, files, group, related.', { ...PROJECT, ...KEY }, ['key'],
       (a) => board.taskGet(proj(a), a.key)),
-    tool('task_create', 'Record a new task (status new); returns its key.',
-      { ...PROJECT, kind: str('bug, enh or exp.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
+    tool('task_create', 'Record a new task (status new); returns its key. With parent: a subtask <PARENT>.<n>; a fix past the retry budget (config.retries, default 2) creates nothing and returns the parent stuck (retries).',
+      { ...PROJECT, kind: str('bug, enh or exp; with parent the subtask kind: replan, fix, report or question.'), parent: str('Parent task key: makes a subtask.'), title: str('Short title.'), area: str('Area name.'), priority: str('urgent, high, medium or low.'),
         sections: obj('Sections by name: Symptom / Request / Question, Guidance ...'), files: arr('Paths it likely touches.'), blockedBy: arr('Task keys.') },
       ['kind', 'title'], (a) => board.taskCreate(proj(a), a, actor)),
+    tool('task_rename', 'Give a task (and its subtasks) a new key; the old key stays as an alias. For a key two machines both used.',
+      { ...PROJECT, ...KEY, to: str('New key, e.g. ENH-003.'), reason: str('Why.') }, ['key', 'to'],
+      (a) => board.renameTask(proj(a), a.key, a.to, { actor, reason: a.reason })),
     tool('task_update', 'Change fields (not status); `sections` merges per section. Pass `ver` from task_get to refuse a stale write.',
       { ...PROJECT, ...KEY, patch: obj('Fields to set; null removes one.'), ver: { type: 'integer' }, files: arr('Replace the touched files.'), blockedBy: arr('Replace the blockers.') },
       ['key'], (a) => {
@@ -45,9 +55,11 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
         if (a.blockedBy) board.setBlockedBy(p, a.key, a.blockedBy, actor);
         return a.patch ? board.taskUpdate(p, a.key, a.patch, { ver: a.ver, actor }) : board.taskGet(p, a.key);
       }),
-    tool('task_transition', 'Move a task along the flow (new, queued, hold, running, merge-pending, done, stuck). Refused when the flow or a rule forbids it (running needs an approved plan).',
-      { ...PROJECT, ...KEY, to: str('Target status.'), reason: str('Why (kept as lastReason).'), ver: { type: 'integer' }, fields: obj('Fields set with it, e.g. {session, branch}.') },
-      ['key', 'to'], (a) => board.transition(proj(a), a.key, a.to, { reason: a.reason, ver: a.ver, fields: a.fields, actor })),
+    tool('task_transition', `Move a task along the flow (${STATUSES.join(', ')}). Refused when the flow or a rule forbids it (running needs an approved plan; done needs every subtask done).`,
+      { ...PROJECT, ...KEY, to: str('Target status.'), reason: str('Why (kept as lastReason).'),
+        stuck: { type: 'string', enum: STUCK_REASONS, description: 'Why it is stuck, going to stuck (default user); cleared when it leaves stuck.' },
+        ver: { type: 'integer' }, fields: obj('Fields set with it, e.g. {session, branch}.') },
+      ['key', 'to'], (a) => board.transition(proj(a), a.key, a.to, { reason: a.reason, ver: a.ver, fields: a.fields, stuck: a.stuck, actor })),
     tool('plan_set', 'Write the plan (step 2b) and its short version (step 2c); clears an earlier approval.',
       { ...PROJECT, ...KEY, plan: str('Plan text (Intent, Right way, Shortcuts ruled out, Scope, Approach, Done when, Risks).'), tests: str('Tests text (Run, New, Budget).'),
         short: str('The 15-line short plan.'), files: arr('Files in scope.'), size: str('S, M or L.'), risk: str('low, normal or high.'), needs: arr('Resources.'),
@@ -87,6 +99,15 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('session_heartbeat', "A side session's sign of life: its state (working, testing, waiting, reporting) and a short note.",
       { ...PROJECT, session: str('local_… id.'), task: str('Task key.'), state: str('State.'), note: str('One line.') }, ['session'],
       (a) => board.heartbeat(proj(a), a, actor)),
+    tool('task_claim', `Claim a task for a session in a role (${CLAIM_ROLES.join(', ')}). Refused while another session holds a live claim (one silent past config.claimSilenceMin, default 10 min, is taken over); one planner per project at a time. Liveness comes from session_heartbeat.`,
+      { ...PROJECT, ...KEY, session: str('local_… id.'), role: { type: 'string', enum: CLAIM_ROLES, description: 'The role it works in.' } }, ['key', 'session', 'role'],
+      (a) => board.claim(proj(a), a.key, { session: a.session, role: a.role }, actor)),
+    tool('task_release', "Drop a task's claim (its holder only).", { ...PROJECT, ...KEY, session: str('local_… id of the holder.') }, ['key', 'session'],
+      (a) => board.release(proj(a), a.key, { session: a.session }, actor)),
+    tool('land_lock', "Take the project's land lock before landing on main: one holder; refused while another session holds it live (a silent one is taken over).",
+      { ...PROJECT, session: str('local_… id.'), task: str('Task key being landed.') }, ['session'], (a) => board.landLock(proj(a), { session: a.session, task: a.task }, actor)),
+    tool('land_unlock', "Free the project's land lock (its holder only).", { ...PROJECT, session: str('local_… id of the holder.') }, ['session'],
+      (a) => board.landUnlock(proj(a), { session: a.session }, actor)),
     tool('kg_open', 'Start a steered search of the project graph (tasks, files, areas, principles). Returns seeds with handles and the edges each can expand.',
       { ...PROJECT, query: str('What you look for: words, a task key, a file path.'), budget: { type: 'integer', description: 'Steps before it says stop (default 8).' }, kinds: arr('Only these node kinds.') },
       ['query'], (a) => kg.open(proj(a), a.query, a)),
@@ -120,7 +141,15 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       const t = TOOLS.find((x) => x.name === params?.name);
       if (!t) return send({ id, error: { code: -32602, message: `Unknown tool ${params?.name}` } });
       try {
-        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(await t.run(params.arguments || {})) }] } });
+        const a = params.arguments || {};
+        const p = gh && (PULL_FIRST.has(t.name) || PUSH_AFTER.has(t.name)) ? (() => { try { const x = proj(a); return gh.on(x) ? x : null; } catch { return null; } })() : null;
+        if (p && PULL_FIRST.has(t.name)) await gh.pullIfStale(p);
+        const out = await t.run(a);
+        if (p && PUSH_AFTER.has(t.name)) {
+          const r = await gh.push(p).catch((e) => ({ failed: [{ error: e.message }] }));
+          if (r.failed?.length && out && typeof out === 'object' && !Array.isArray(out)) out.github = `push failed (the daemon retries): ${r.failed.map((f) => f.error).join('; ')}`;
+        }
+        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(out) }] } });
       } catch (e) {
         return send({ id, result: { content: [{ type: 'text', text: String(e?.message || e) }], isError: true } });
       }

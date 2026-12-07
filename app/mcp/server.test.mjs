@@ -34,6 +34,7 @@ const init = await rpc('initialize', { protocolVersion: '2025-06-18' });
 assert.equal(init.result.serverInfo.name, 'kotar-board');
 const tools = (await rpc('tools/list')).result.tools.map((t) => t.name);
 assert.ok(tools.includes('startable') && tools.includes('kg_steer'));
+for (const t of ['task_claim', 'task_release', 'land_lock', 'land_unlock']) assert.ok(tools.includes(t), t);
 
 assert.match((await call('board')).error, /no kotar project/); // the temp folder is no project
 assert.deepEqual(await call('project_list'), []);

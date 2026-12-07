@@ -5,7 +5,7 @@ Claude sessions read and write through, a live dashboard, and a project knowledg
 Free-form docs (architecture notes, palettes, attachments) stay as markdown in each repo; only the structured board
 state, time, tests, lessons, principles and the code graph move.
 
-Status: F0-F7.5 built (0.31.0). Open: the wake (`$.prompt.submit` from the hook) and the lease need a live run in a `Store: db` project; Pixy and DogHotel still run on `Store: vault` until their `.claude/kotar.md` is switched. Migration rule: a note past `new` with a Plan counts as approved (`approved: imported`); a `new` one with a Plan waits in the Inbox.
+Status: F0-F7.5 built (0.31.0); `Store: github` (GitHub Issues as the board, `docs/github-store.md`) in 0.32.0. Open: the wake (`$.prompt.submit` from the hook) and the lease need a live run in a `Store: db` project; Pixy and DogHotel still run on `Store: vault` until their `.claude/kotar.md` is switched. Migration rule: a note past `new` with a Plan counts as approved (`approved: imported`); a `new` one with a Plan waits in the Inbox.
 
 ## Why
 
@@ -59,9 +59,17 @@ sections), `area`, `plan` (versions), `test`, `session`, `question`, `timespan`,
 
 Edge kinds: `in_area`, `blocked_by`, `grouped_with`, `touches` (task → file), `covers` (test → file), `depends`,
 `calls` (code graph), `lesson_of` (lesson → class), `evidence_for` / `evidence_against` (task → principle),
-`reverted_by`, `produced` (session → merge), `ran_in` (task → session).
+`reverted_by`, `produced` (session → merge), `ran_in` (task → session), `subtask_of` (subtask → parent).
 
-Statuses: `new`, `queued`, `hold` (new: the user paused it), `running`, `merge-pending`, `done`, `stuck`.
+Statuses: `new`, `planning`, `queued`, `hold` (new: the user paused it), `running`, `merge-pending`, `landed`,
+`testing`, `done`, `stuck` (docs/roles-spec.md R1). `merge-pending` means "not on main yet", `landed` "on main,
+untested"; both are valid until R6, which drops `merge-pending` and migrates stored ones to `landed`. A stuck task
+carries `stuck`: `replan`, `retries`, `question` or `user` (the default), cleared when it leaves stuck.
+
+Subtasks: `task_create(parent, kind)` with kind `replan`, `fix`, `report` or `question` makes `<PARENT>.<n>` with
+`props.sub` = that kind (`props.kind` stays the parent's) and a `subtask_of` edge. A parent goes done only when every
+subtask is done. Fix budget: a parent may have `config.retries` (default 2) fix subtasks; one more creates nothing and
+sends the parent stuck (`retries`). `startable` skips replan, report and question subtasks (not developer work).
 
 Optimistic concurrency: every node has `ver`; a write names the `ver` it read and is refused when it moved.
 
@@ -69,11 +77,12 @@ Optimistic concurrency: every node has `ver`; a write names the `ver` it read an
 
 | Group | Tools |
 |---|---|
-| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_transition(status, reason)` |
+| Board | `project_list`, `board(project, filter)`, `task_get`, `task_create`, `task_update`, `task_rename(key, to)`, `task_transition(status, reason, stuck)` |
 | Rules (in code) | `startable(project)` (step 3 + waiting order), `checkpoint_due`, `merge_plan` (risk rules) |
 | Plan | `plan_set`, `plan_approve` |
 | User | `question_ask`, `inbox`, `intents_pull`, `intents_ack` |
 | Session | `session_heartbeat`, `time_mark`, `test_result` |
+| Roles | `task_claim(session, role)`, `task_release`, `land_lock(session, task)`, `land_unlock`: a claim `{session, role, since}` in task props, the land lock as node `lock:land`, one planner per project; a holder silent past `config.claimSilenceMin` (default 10 min, read from its `session.heartbeat` events) is taken over, and the daemon's sweep frees it (planning → new, running → queued) and wakes the orchestrator |
 | Graph | today's `graph_*`, `kg_open`, `kg_steer`, `kg_path`, `kg_get`, `kg_close`, `report(time)` |
 
 The server refuses invalid transitions (a task without an approved plan cannot go `running`), so about half of
@@ -129,6 +138,10 @@ kg_close(s, useful:[n3,n12], irrelevant:[n9], conclusion:"...", write?)  → fee
 
 ## Sync and other machines
 
+- **`Store: github` (0.32.0):** for a project used from several machines, the repo's GitHub issues are the board
+  (keys `#123`, fields on labels, body sections and a hidden block; sub-issues and dependencies); the db is the cache
+  and the log, the daemon pulls and pushes every 60 s, and `/kotar:sync` moves a db board there. No ref sync is needed
+  for its tasks. Spec and built details: `docs/github-store.md`.
 - **Repo export without touching the work:** state goes to `refs/kotar/state` (per project `board.json` +
   `events.jsonl` since the last export), written with git plumbing (`hash-object`, `mktree`, `commit-tree`,
   `update-ref`): no working tree, index, `main` history or worktree sees it.
@@ -136,11 +149,22 @@ kg_close(s, useful:[n3,n12], irrelevant:[n9], conclusion:"...", write?)  → fee
   (`git push origin refs/kotar/state`); independent of `Push:` for main.
 - Other machine: `git fetch origin refs/kotar/state:refs/kotar/state`, then import. Events carry host + seq, so
   ones already in are skipped; a field changed on both sides: last writer wins.
+- **Task keys on two machines:** each machine numbers its own tasks, so keys can clash. New keys start past every
+  key in the db, every alias and every `BUG-/ENH-/EXP-` number git history names (`gitKeyMax`: another machine's
+  work reaches the commits before its board does). On import a task is known by its identity (`created` + `origin`
+  host, never changed): a put of a task already here lands on it; a task made on the sending host goes under the key
+  that host settled on; a key held by another task stays with the one created first (tie: the smaller host name)
+  and the other moves to the next free key (past this db, git history and the sender's keys) with the old key in
+  `alias`. A local loser is renamed with exported events (`task_rename`), so both machines end with the same keys;
+  other events of that host are mapped to the local ids (meta `map:`), and the delete that ends a rename there is
+  not replayed.
 - **Network first:** one machine's daemon is the hub and also serves MCP over HTTP (`/mcp`); others add that URL.
   LAN: listen on `0.0.0.0:4747` (opt-in). Remote: ngrok in front, with ngrok's own auth on top.
 - Security: localhost only by default; LAN and ngrok are explicit settings; a token on every request.
 - Two hosts at once: the lease shows the other host; the kotar session only warns ("managed on `<host>`, last seen
   20 s ago"). No takeover, no merge logic.
+- Known limit: claims and the land lock judge liveness from heartbeats in this db. A session on another host
+  beats into its own db, which arrives here only with sync, so its claim can look silent here and be taken over.
 
 ## Dashboard
 

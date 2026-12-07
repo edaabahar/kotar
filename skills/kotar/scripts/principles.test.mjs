@@ -37,3 +37,5 @@ assert.match(run('--status'), /promote\?: 3 for, 0 against[\s\S]*drop\?: 1 for, 
 assert.doesNotMatch(run('--status'), /law:/);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('principles tests passed');
+// Store: github keys (#12) count as evidence too
+assert.deepEqual(parse('## Principles\n- hypothesis: x (for: #12, BUG-003; against: #7)\n')[0], { kind: 'hypothesis', text: 'x (for: #12, BUG-003; against: #7)', for: ['#12', 'BUG-003'], against: ['#7'] });

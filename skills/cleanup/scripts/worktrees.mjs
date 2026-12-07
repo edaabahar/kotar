@@ -17,7 +17,19 @@ const git = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
-const norm = (p) => path.resolve(p).replace(/\\/g, '/').toLowerCase();
+// A path in one comparable form: resolved against `base`, symlinks followed (git prints real paths, and on macOS
+// /var and /tmp are links to /private/...), separators and case folded. A folder that is gone keeps its name under
+// its nearest existing parent's real path.
+const norm = (p, base = process.cwd()) => {
+  let head = path.resolve(base, p);
+  const tail = [];
+  while (!fs.existsSync(head) && path.dirname(head) !== head) {
+    tail.unshift(path.basename(head));
+    head = path.dirname(head);
+  }
+  try { head = fs.realpathSync.native(head); } catch { /* unreadable: keep it as resolved */ }
+  return path.join(head, ...tail).replace(/\\/g, '/').toLowerCase();
+};
 
 export function worktrees(cwd, main = 'main') {
   const list = git(cwd, 'worktree', 'list', '--porcelain');
@@ -47,7 +59,7 @@ export function remove(cwd, paths, { main = 'main', unmerged = false, wip = fals
   const { top, rows } = worktrees(cwd, main);
   const results = [];
   for (const p of paths) {
-    const w = rows.find((r) => norm(r.path) === norm(p));
+    const w = rows.find((r) => norm(r.path) === norm(p, cwd));
     const say = (status, note = '') => results.push({ path: p, branch: w?.branch ?? null, status, note });
     if (!w) { say('skipped', 'not a worktree of this repo'); continue; }
     if (w.state === 'missing') git(top, 'worktree', 'prune');

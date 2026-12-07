@@ -2,6 +2,7 @@
 import assert from 'assert'
 import { tally, statusOf, boardDir, withLocalMain, planReminder, PLAN_LAG, isWorktree, usesDb, projectFor, wakeText, leaseWarning, activeText, seenSeq } from './count.ts'
 assert.deepEqual(tally(['new', 'queued', 'running', 'merge-pending', 'done', 'done', 'stuck', 'x']), { waiting: 2, active: 2, done: 2, stuck: 1 })
+assert.deepEqual(tally(['planning', 'landed', 'testing']), { waiting: 0, active: 3, done: 0, stuck: 0 })
 assert.equal(statusOf('---\nstatus: merge-pending\n---\n'), 'merge-pending')
 assert.equal(statusOf('no frontmatter'), undefined)
 assert.equal(boardDir('- Board folder: `vault/`\n'), 'vault/')
@@ -17,6 +18,7 @@ assert.equal(isWorktree('/r/.claude/worktrees/x'), true)
 assert.equal(isWorktree('C:/r'), false)
 assert.equal(usesDb('## Board\n- Store: db  <!-- x -->\n'), true)
 assert.equal(usesDb('- Store: vault\n'), false)
+assert.equal(usesDb('- Store: github  <!-- x -->\n- GitHub: o/r\n'), true)
 assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A/' }, { id: 'b', root: null }], 'c:/repos/a'), 'a')
 assert.equal(projectFor([{ id: 'a', root: 'C:/Repos/A' }], 'C:/Repos/AB'), undefined)
 assert.equal(wakeText([{ seq: 4, line: 'UI asks start BUG-1' }]).startsWith('kotar: 1 event (#4): UI asks start BUG-1. '), true)

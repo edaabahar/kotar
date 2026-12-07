@@ -8,6 +8,8 @@ import { openStore } from '../store/store.mjs';
 import { boardService } from '../board.mjs';
 import { startServer } from './server.mjs';
 import { wakes, summary } from './wake.mjs';
+import { ghClient } from '../github/gh.mjs';
+import { fakeGitHub } from '../github/fake.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kotar-serve-'));
 const git = (...a) => execFileSync('git', ['-C', root, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' });
@@ -17,15 +19,17 @@ git('update-ref', 'refs/kotar/verified', 'HEAD');
 git('checkout', '-qb', 'w');
 git('commit', '-q', '--allow-empty', '-m', 'work');
 git('checkout', '-q', 'main');
-git('merge', '-q', '--no-ff', '-m', 'Merge BUG-001', 'w');
 
 const store = openStore(':memory:', { host: 'test' });
 store.putProject({ id: 'p', root });
 const b = boardService(store);
-b.taskCreate('p', { kind: 'bug', title: 'Price', area: 'Shop' });
+b.taskCreate('p', { kind: 'bug', title: 'Price', area: 'Shop' }); // before its merge names BUG-001 in git history
+git('merge', '-q', '--no-ff', '-m', 'Merge BUG-001', 'w');
 b.planSet('p', 'BUG-001', { plan: 'x', risk: 'high' });
 
-const s = await startServer({ store, port: 0, token: 't0k', tick: { tail: 20, beats: 1e6, git: 1e6, time: 1e6, sync: 1e6 } });
+const fake = fakeGitHub({ repo: 'o/g' }); // Store: github projects talk to this, never to GitHub
+const github = { client: ghClient({ transport: fake.transport, now: () => fake.clock.t, sleep: async (ms) => { fake.clock.t += ms; } }) };
+const s = await startServer({ store, port: 0, token: 't0k', tick: { tail: 20, beats: 1e6, git: 1e6, time: 1e6, sync: 1e6, github: 1e6 }, github });
 const get = async (p, init) => (await fetch(s.url + p, init)).json();
 const post = (p, body) => get(p, { method: 'POST', body: JSON.stringify(body) });
 
@@ -108,6 +112,42 @@ b.heartbeat('p', { session: 'S1', task: 'BUG-001', state: 'reporting', note: 'do
 assert.equal(await post('/api/cmd', { op: 'turn_end', args: { cwd: wt, session: 'S1', since: turnStart } }), null);
 // the main checkout's branch belongs to no task
 assert.equal(await post('/api/cmd', { op: 'turn_end', args: { cwd: root, session: 'S2' } }), null);
+
+// with claimSilenceMin 0 the daemon's beats() releases a silent claim and the wait line says so
+store.putProject({ id: 'r', root, config: { claimSilenceMin: 0 } });
+const rk = b.taskCreate('r', { kind: 'enh', title: 'Claimed' }).key;
+b.planSet('r', rk, { plan: 'x' });
+b.planApprove('r', rk);
+b.transition('r', rk, 'running');
+b.claim('r', rk, { session: 'local_x', role: 'developer' });
+const rFirst = await get('/api/wait?project=r'); // a round trip: the claim is older than now by then
+const released = get(`/api/wait?project=r&since=${rFirst.seq}&timeout=5000`);
+s.beats();
+const rl = (await released).events.map((e) => e.line);
+assert.ok(rl.includes(`${rk} claim of local_x (developer) released: silent 0 min`), rl.join('; '));
+assert.equal(b.taskGet('r', rk).props.status, 'queued');
+
+// Store: github: the timer pulls GitHub's changes (they wake like a UI edit) and pushes what is dirty here
+store.putProject({ id: 'g', config: { store: 'github', github: 'o/g' } });
+await s.githubSync();
+assert.equal(fake.writes().length, 0);
+const gFirst = await get('/api/wait?project=g');
+fake.userCreate({ title: 'Made on github.com', labels: ['bug'] });
+await s.githubSync(); // first fill: no wake
+assert.equal(b.taskGet('g', '#1').props.title, 'Made on github.com');
+assert.equal(fake.issue(1).labels.map((l) => l.name).join(), 'bug,status: new'); // and written back in kotar's form
+const gWait = get(`/api/wait?project=g&since=${store.lastSeq()}&timeout=5000`);
+fake.userEdit(1, { title: 'Renamed on github.com' });
+await s.githubSync();
+assert.match((await gWait).events.map((e) => e.line).join('; '), /#1 changed by github: title/);
+assert.ok(gFirst.events.length === 0);
+// a UI create waits for its issue number; a UI edit goes up at once
+ws.send(JSON.stringify({ type: 'cmd', id: 5, op: 'create', args: { project: 'g', kind: 'enh', title: 'From the dashboard' } }));
+assert.equal((await until((m) => m.type === 'ack' && m.id === 5)).result.key, '#2');
+assert.equal(fake.issue(2).title, 'From the dashboard');
+await post('/api/cmd', { op: 'update', args: { project: 'g', key: '#2', patch: { sections: { Guidance: 'from the UI' } } } });
+for (let i = 0; i < 100 && !/from the UI/.test(fake.issue(2).body); i++) await new Promise((r) => setTimeout(r, 10));
+assert.match(fake.issue(2).body, /## Guidance\nfrom the UI/);
 
 // the dashboard is served
 assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);

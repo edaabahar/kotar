@@ -1,7 +1,7 @@
 // node app/rules.test.mjs
 import assert from 'assert';
 import { transitionError, startable, byBoardOrder } from './rules.mjs';
-import { checkpointDue, mergePlan } from './rules.mjs';
+import { checkpointDue, mergePlan, retryBudget, silent } from './rules.mjs';
 
 const T = (key, props = {}, extra = {}) => ({ key, props: { kind: key.startsWith('BUG') ? 'bug' : key.startsWith('EXP') ? 'exp' : 'enh', status: 'queued', priority: 'medium', approved: 'x', ...props }, blockedBy: [], files: [], ...extra });
 
@@ -37,6 +37,26 @@ assert.deepEqual(cap([T('EXP-1', { status: 'running' }), T('BUG-2', { status: 'r
   T('BUG-4', { area: 'A' }), T('BUG-5', { area: 'B' })], 3), { 'BUG-4': true, 'BUG-5': '3 sessions run (Sessions: 3)' });
 assert.deepEqual(cap([T('BUG-1'), T('BUG-2', { area: 'B' })]), { 'BUG-1': true, 'BUG-2': true });
 assert.deepEqual(cap([T('BUG-1', { status: 'running', session: 'here' }), T('BUG-2', { area: 'B' })], 1), { 'BUG-2': true });
+
+// roles R1: the new flow, legacy merge-pending steps, stuck reasons, subtasks, retry budget
+const walk = (path, props = {}) => {
+  const t = T('ENH-1', { status: path[0], ...props });
+  for (const to of path.slice(1)) { assert.equal(transitionError(t, to), null, `${t.props.status} → ${to}`); t.props.status = to; }
+};
+walk(['new', 'planning', 'queued', 'running', 'landed', 'testing', 'done']);
+walk(['running', 'merge-pending', 'done']);
+walk(['merge-pending', 'landed']);
+walk(['testing', 'stuck', 'testing', 'landed']);
+assert.match(transitionError(T('BUG-1', { status: 'testing' }), 'stuck', { stuck: 'bored' }), /unknown stuck reason/);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }), 'stuck', { stuck: 'retries' }), null);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }), 'stuck'), null); // reason optional (default user)
+assert.match(transitionError(T('BUG-1', { status: 'testing' }, { subtasks: [{ key: 'BUG-1.1', status: 'done' }, { key: 'BUG-1.2', status: 'new' }] }), 'done'), /subtasks not done: BUG-1\.2$/);
+assert.equal(transitionError(T('BUG-1', { status: 'testing' }, { subtasks: [{ key: 'BUG-1.1', status: 'done' }] }), 'done'), null);
+assert.deepEqual(retryBudget(1, 2), { ok: true, retries: 1 });
+assert.equal(retryBudget(2, 2).ok, false);
+assert.equal(retryBudget(1, 1).ok, false);
+assert.deepEqual(ok([T('BUG-1', { status: 'testing' }), T('BUG-1.1', { sub: 'replan', parent: 'BUG-1' }), T('BUG-1.2', { sub: 'fix', parent: 'BUG-1' })]),
+  { 'BUG-1.2': true });
 console.log('rules ok');
 
 // checkpoint and merge plan (step 5)
@@ -51,3 +71,14 @@ assert.equal(mergePlan(C('a', 'x', 'low')).suite, 'not needed');
 assert.equal(mergePlan(C('a', 'x')).suite, 'next checkpoint');
 assert.deepEqual(mergePlan(C('a', 'x', 'high'), 3), { risk: 'high', before: 'checkpoint', after: 'full suite', suite: 'now, alone' });
 console.log('rules checkpoint ok');
+
+// claims: a holder is silent only past the limit, counted from the later of its claim and its last heartbeat
+const T0 = Date.parse('2026-12-07T10:00:00.000Z');
+const at = (min) => new Date(T0 + min * 60000).toISOString();
+assert.equal(silent(at(0), null, T0 + 10 * 60000, 10), false); // exactly at the limit: still live
+assert.equal(silent(at(0), null, T0 + 10 * 60000 + 1, 10), true);
+assert.equal(silent(at(0), at(5), T0 + 11 * 60000, 10), false); // a later beat keeps it live
+assert.equal(silent(at(5), at(0), T0 + 15 * 60000 + 1, 10), true); // an older beat does not
+assert.equal(silent(at(0), null, at(0), 0), false);
+assert.equal(silent(at(0), null, T0 + 1, 0), true);
+console.log('rules silent ok');

@@ -6,7 +6,7 @@ const $app = document.getElementById('app');
 const $panel = document.getElementById('panel');
 const $menu = document.getElementById('menu');
 const VIEW_NAMES = ['board', 'inbox', 'sessions', 'time', 'graph', 'settings'];
-const COLS = ['new', 'queued', 'hold', 'running', 'merge-pending', 'stuck'];
+const COLS = ['new', 'planning', 'queued', 'hold', 'running', 'merge-pending', 'landed', 'testing', 'stuck'];
 
 // h('div.card', {onclick}, ...children): elements only through textContent, never HTML from data.
 function h(tag, attrs = {}, ...kids) {
