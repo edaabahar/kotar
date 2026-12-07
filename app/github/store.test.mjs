@@ -30,7 +30,7 @@ assert.equal(fake.calls.length, 0);
 const a = await b.taskCreate('g', { kind: 'bug', title: 'Price wrong', area: 'Shop', priority: 'high', sections: { Symptom: 'shows 0' }, files: ['ui/shop.gd'] });
 assert.equal(a.key, '#1');
 assert.deepEqual(label('#1'), ['area: Shop', 'bug', 'priority: high', 'status: new']);
-assert.match(issue('#1').body, /^## Symptom\nshows 0/);
+assert.match(issue('#1').body, /^<!-- kotar:sec=Symptom -->\n## Symptom\nshows 0/);
 assert.ok(fake.labels.get('status: new').color === '0e8a16'); // created with its family's colour
 const c = await b.taskCreate('g', { kind: 'enh', title: 'Second', blockedBy: ['#1'] });
 assert.equal(c.key, '#2');
@@ -91,7 +91,7 @@ const ev = s.eventsSince(seq).filter((e) => e.project === 'g' && wakes(e));
 assert.ok(ev.length >= 2 && ev.every((e) => e.actor === 'github'), JSON.stringify(ev));
 assert.deepEqual(gh.dirty('g'), ['#3']); // #1 is in kotar's form; #3's hand-written section is rewritten in it
 await gh.push('g');
-assert.match(issue('#3').body, /"sec":\["Guidance"\]/);
+assert.match(issue('#3').body, /<!-- kotar:sec=Guidance -->\n## Guidance\nask the shop owner/);
 assert.deepEqual(label('#1').filter((l) => l === 'needs design'), ['needs design']); // the user's label is kept
 
 // a comment lands in Guidance (and goes up in the body on the next push)
@@ -103,6 +103,15 @@ assert.ok(s.eventsSince(seq).some((e) => e.actor === 'github' && wakes(e) && /#1
 await gh.push('g');
 assert.match(issue('#1').body, /## Guidance\neda 2026-12-07: Use the new price table\./);
 assert.equal((await gh.pull('g')).comments, 0); // seen once
+// nit: comments are found by id: one deleted and one added (the count unchanged) still brings the new one
+const gone = fake.comment(1, 'to be deleted', 'eda');
+await gh.pull('g');
+fake.userDeleteComment(gone.id);
+fake.comment(1, 'Replaced note', 'eda');
+assert.equal((issue('#1').comments), 2);
+assert.equal((await gh.pull('g')).comments, 1);
+assert.match(task('#1').props.sections.Guidance, /eda 2026-12-07: Replaced note/);
+await gh.push('g');
 
 // an issue made on GitHub becomes a task; a pull request is skipped
 fake.userCreate({ title: 'Dogs bark at night', body: 'Every night.', labels: ['bug'] });
@@ -149,6 +158,13 @@ assert.match(issue('#2').body, /## Guidance\nfrom the MCP/);
 const created = await call('task_create', { project: 'g', kind: 'exp', title: 'Try a cat hotel' });
 assert.equal(created.key, '#6');
 assert.ok(fake.labels.has('experiment'));
+// nit: task_create pushes after it too: a link the create's own push lost goes up in the tool call
+let once = true;
+fake.failWhen = (m, p) => m === 'POST' && p.endsWith('/dependencies/blocked_by') && once && !(once = false);
+const linked = await call('task_create', { project: 'g', kind: 'exp', title: 'Linked', priority: 'low', blockedBy: ['#2'] });
+fake.failWhen = null;
+assert.equal(linked.key, '#7');
+assert.deepEqual(fake.blockedBy(7), [2]);
 
 // a failed push is kept for the retry and shown in status
 fake.refuse(1, { status: 500, message: 'boom' });
@@ -187,4 +203,18 @@ assert.deepEqual(['#10', '#9', '#100'].map((key) => ({ key, props: { priority: '
 assert.equal(b.board('d')[0].key, 'BUG-001');
 assert.ok(!fake.calls.some((c) => c.path.includes('/d/')));
 assert.ok(quiet > 0);
+// second review 2: the first pull of the machine that made the task (no gh:since yet) still takes a comment
+{
+  const f = fakeGitHub({ repo: 'o/q' });
+  const c = ghClient({ transport: f.transport, now: () => f.clock.t, sleep: async (ms) => { f.clock.t += ms; } });
+  const s2 = openStore(':memory:', { host: 'test' });
+  s2.putProject({ id: 'q', config: { store: 'github', github: 'o/q' } });
+  const b2 = boardService(s2, { github: { client: c } });
+  const t1 = await b2.taskCreate('q', { kind: 'bug', title: 'Q' });
+  f.comment(1, 'first words', 'eda');
+  const r1 = await b2.github.pull('q');
+  assert.equal(r1.comments, 1);
+  assert.equal(b2.taskGet('q', t1.key).props.sections.Guidance, 'eda 2026-12-07: first words');
+  assert.equal((await b2.github.pull('q')).comments, 0);
+}
 console.log('github store ok');

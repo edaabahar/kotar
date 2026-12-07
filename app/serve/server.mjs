@@ -285,18 +285,18 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
         } else if (msg.type === 'cmd') {
           // a create on a Store: github board waits for its issue number; anything that throws is a reject
           const reject = (e) => ws.send({ type: 'reject', id: msg.id, why: e?.message ?? String(e) });
+          // after the ack nothing may reject it: the follow-ups' errors are the server's, not the command's
           const ack = (result) => {
             ws.send({ type: 'ack', id: msg.id, result });
-            tail(); // the change shows at once, not at the next tick
-            pushAfter(msg.args?.project);
+            try {
+              tail(); // the change shows at once, not at the next tick
+              pushAfter(msg.args?.project);
+            } catch (e) { console.error(`kotar serve: after ${msg.op}: ${e.message}`); }
           };
-          try {
-            const result = command(msg);
-            if (result && typeof result.then === 'function') result.then(ack, reject).catch(reject);
-            else ack(result);
-          } catch (e) {
-            reject(e);
-          }
+          let result;
+          try { result = command(msg); } catch (e) { reject(e); return; }
+          if (result && typeof result.then === 'function') result.then(ack, reject);
+          else ack(result);
         }
       },
       onClose: (ws) => clients.delete(ws),

@@ -63,7 +63,7 @@ assert.equal(s.meta.get('gh:map:dh:BUG-001'), '1');
 assert.ok(s.getNode(nodeId('dh', 'task', 'BUG-001')), 'keys stay until every task has its issue');
 
 // a stop after an issue was made but before meta recorded it: the rerun finds the marker, no duplicate
-const made = await client.send('POST', 'repos/eda/dh/issues', { title: 'Big plan', body: 'x\n\n<!-- kotar:key=BUG-010 -->' });
+const made = await client.send('POST', 'repos/eda/dh/issues', { title: 'Big plan', body: 'x\n\n<!-- kotar:key=BUG-010 -->\n<!-- kotar {} -->' });
 assert.equal(made.number, 3);
 r = await migrate(s, 'dh', { repo: 'eda/dh', limit: 1, client, out });
 assert.deepEqual([r.resumed, r.created], [1, 1]);
@@ -127,7 +127,8 @@ fs.rmSync(root, { recursive: true, force: true });
 assert.deepEqual(parseArgs(['dh', '--limit=3']), { project: 'dh', repo: undefined, db: undefined, dryRun: false, limit: 3, now: null });
 assert.equal(parseArgs(['dh', '--limit', '0']).limit, 0);
 assert.equal(parseArgs(['--dry-run', 'dh', '--repo=o/r']).repo, 'o/r');
-for (const bad of [['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit=-1'], ['dh', '--limit=2.5'], ['dh', '--limit'], ['dh', 'x'], [], ['dh', '--status', '--limit', '3'], ['dh', '--repo', 'nope']])
+assert.equal(parseArgs(['dh', '--retry-links']).now, 'retry-links');
+for (const bad of [['dh', '--repo='], ['dh', '--status', '--repo', 'o/r'], ['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit=-1'], ['dh', '--limit=2.5'], ['dh', '--limit'], ['dh', 'x'], [], ['dh', '--status', '--limit', '3'], ['dh', '--repo', 'nope']])
   assert.throws(() => parseArgs(bad), Error, bad.join(' '));
 
 // review 1-4, 7: a second board, a failed final push, an old-board machine, comments on two machines
@@ -204,6 +205,30 @@ for (const bad of [['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit
   await b6.github.pull('m');
   assert.equal(b6.taskGet('m', '#1').props.sections.Guidance.split('\n').filter((l) => l.includes('Second note')).length, 1);
   assert.equal(guid(), 1);
+  // second review 1: a comment of several lines, once on each machine
+  f5.comment(1, 'line one\nline two', 'eda');
+  await b5g.github.pull('m');
+  await b5g.github.push('m');
+  await b6.github.pull('m');
+  for (const b of [b5g, b6]) assert.equal(b.taskGet('m', '#1').props.sections.Guidance.split('line one').length, 2);
+  // nit: a dependency pc2 removes is not removed again by pc1 after its pull
+  b6.setBlockedBy('m', '#2', []);
+  await b6.github.push('m');
+  await b5g.github.pull('m');
+  await b5g.github.push('m');
+  assert.equal(f5.calls.filter((c) => c.method === 'DELETE' && c.path.includes('/dependencies/blocked_by/')).length, 1);
+  assert.deepEqual(f5.blockedBy(2), []);
+  // second review 4: a link to an issue that does not exist is that link's problem; dependencies stay on
+  b5g.setBlockedBy('m', '#2', ['#99', '#1']);
+  const r9 = await b5g.github.push('m');
+  assert.deepEqual([r9.failed, b5g.github.status('m').dependencies], [[], undefined]);
+  assert.deepEqual(f5.blockedBy(2), [1]);
+  assert.match(f5.issue(2).body, /"blocked_by":\["#1","#99"\]/); // kept in the hidden block
+  // ...and --retry-links turns a family back on and sends the links again (422 for the ones GitHub has)
+  s5.meta.set('gh:nodeps:m', 'was missing');
+  assert.equal(b5g.github.status('m').dependencies, 'hidden block only');
+  const rr = await b5g.github.retryLinks('m');
+  assert.deepEqual([rr.failed, b5g.github.status('m').dependencies], [[], undefined]);
   fs.rmSync(root2, { recursive: true, force: true });
 }
 console.log('migrate ok');

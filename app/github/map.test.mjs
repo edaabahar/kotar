@@ -21,10 +21,10 @@ const issue = toIssue(full);
 assert.equal(issue.title, 'Price wrong -- again');
 assert.equal(issue.state, 'open');
 assert.deepEqual(issue.labels, ['area: Shop', 'bug', 'good first issue', 'plan: approved', 'priority: high', 'risk: high', 'size: M', 'status: stuck', 'stuck: question', 'wontfix']);
-assert.match(issue.body, /^## Symptom\n/); // fixed order: Symptom before Plan before Guidance, then the task's own
+assert.match(issue.body, /^<!-- kotar:sec=Symptom -->\n## Symptom\n/); // a section marker, then the heading; fixed order: Symptom before Plan before Guidance, then the task's own
 assert.ok(issue.body.indexOf('## Plan') < issue.body.indexOf('## Guidance') && issue.body.indexOf('## Time') < issue.body.indexOf('## Kök neden'));
 assert.match(issue.body, /<!-- kotar:key=BUG-084 -->/);
-assert.equal(issue.body.match(/-->/g).length, 3); // the marker, the hidden block, and the one in Symptom's own text
+assert.equal(issue.body.match(/-->/g).length, 3 + 5); // the key marker, the hidden block, Symptom's own text, 5 section markers
 assert.doesNotMatch(issue.body.slice(issue.body.indexOf('<!-- kotar {') + 11, -4), /--/); // no `--` inside the hidden JSON
 const rt = back(issue);
 const { claim, ...want } = full.props;
@@ -73,14 +73,25 @@ assert.deepStrictEqual(back(hi, null, overflowOf(cs.map((body) => ({ body })))).
 const quoting = { key: '#20', props: { kind: 'enh', title: 'Q', status: 'new', sections: {
   Plan: 'Steps:\n## Tests\nnot the Tests section\n## Guidance\nnor this', Tests: 'Run: x\n## Plan\nquoted', Guidance: 'g' } }, links: {} };
 assert.deepStrictEqual(back(toIssue(quoting)).props.sections, quoting.props.sections);
-// ...while a known section added by hand on GitHub still starts one
-const addedOnWeb = toIssue({ key: '#21', props: { kind: 'enh', title: 'W', status: 'new', sections: { Request: 'r' } }, links: {} });
-assert.deepEqual(fromIssue({ ...addedOnWeb, body: addedOnWeb.body.replace('<!-- kotar {', '## Guidance\nadded\n\n<!-- kotar {') }).props.sections, { Request: 'r', Guidance: 'added' });
+// second review 3: (a) a heading of a section the task does not have; (b) the last section quoting its own heading
+const noResult = { key: '#22', props: { kind: 'enh', title: 'R', status: 'new', sections: { Plan: 'a\n## Result\nb' } }, links: {} };
+assert.deepStrictEqual(back(toIssue(noResult)).props.sections, { Plan: 'a\n## Result\nb' });
+const ownHeading = { key: '#23', props: { kind: 'enh', title: 'T', status: 'new', sections: { Plan: 'p', Tests: 'x\n## Tests\ny' } }, links: {} };
+assert.deepStrictEqual(back(toIssue(ownHeading)).props.sections, { Plan: 'p', Tests: 'x\n## Tests\ny' });
+// a section name with spaces, dashes and Turkish letters survives its marker
+const named = { key: '#24', props: { kind: 'enh', title: 'N', status: 'new', sections: { 'Kök neden -- tahmin (locate pass)': 'k' } }, links: {} };
+assert.deepStrictEqual(back(toIssue(named)).props.sections, named.props.sections);
+// a body without section markers (written on GitHub) splits on its headings
+assert.deepEqual(fromIssue({ title: 'W', body: 'top\n## Guidance\nadded\n## Plan\np', labels: [], state: 'open' }).props.sections, { Request: 'top', Guidance: 'added', Plan: 'p' });
 
 // nit: the last marker counts (a section may quote another task's)
 const quotes = toIssue({ key: 'BUG-030', props: { kind: 'bug', title: 'M', status: 'new', sections: { Symptom: 'like <!-- kotar:key=BUG-001 --> was' } }, links: {} });
 assert.equal(markerOf(quotes.body), 'BUG-030');
 assert.equal(back(quotes).props.sections.Symptom, 'like <!-- kotar:key=BUG-001 --> was');
+// nit: only the trailing marker is the key; one quoted at the end of the last section is text
+const tail = toIssue({ key: '#31', props: { kind: 'bug', title: 'M', status: 'new', sections: { Symptom: 'see <!-- kotar:key=BUG-001 -->' } }, links: {} });
+assert.equal(markerOf(tail.body), null);
+assert.deepStrictEqual([back(tail).props.sections.Symptom, back(tail).props.alias], ['see <!-- kotar:key=BUG-001 -->', undefined]);
 // nit: two labels of one family: the one that is not the agreed value wins
 const two = { ...toIssue(base), labels: ['enhancement', 'status: running', 'status: hold'] };
 assert.equal(fromIssue(two, null, {}, { agreed: { status: 'running' } }).props.status, 'hold');

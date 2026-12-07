@@ -4,6 +4,7 @@
 //   --limit N  moves at most N more tasks this run (check them on GitHub, then run again)
 //   --status | --pull | --push   after the move (/kotar:sync): last pull and push, dirty tasks, failed pushes; or
 //              a pull or push now
+//   --retry-links  turns sub-issues and dependencies back on (after an endpoint was missing) and sends the links again
 // One issue per task in key order (done ones closed), each with `<!-- kotar:key=<old key> -->`; `gh:map:` in meta after
 // each, so a stopped run resumes (meta, or the marker found in the repo's issues) and never duplicates. When every
 // task has its issue: local keys become #N (old key as alias), the bodies, sub-issues and dependencies are pushed,
@@ -139,14 +140,14 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
 export function parseArgs(argv) {
   const out = { project: null, repo: undefined, db: undefined, dryRun: false, limit: Infinity, now: null };
   const VALUE = ['--repo', '--limit', '--db'];
-  const FLAG = ['--dry-run', '--status', '--pull', '--push'];
+  const FLAG = ['--dry-run', '--status', '--pull', '--push', '--retry-links'];
   for (let i = 0; i < argv.length; i++) {
     let a = argv[i];
     let v;
     if (a.startsWith('--') && a.includes('=')) [a, v] = [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)];
     if (VALUE.includes(a)) {
       v ??= argv[++i];
-      if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
+      if (v === undefined || v === '' || v.startsWith('--')) throw new Error(`${a} needs a value`);
       if (a === '--limit') {
         if (!/^\d+$/.test(v)) throw new Error(`--limit must be a whole number, not "${v}"`);
         out.limit = Number(v);
@@ -154,15 +155,15 @@ export function parseArgs(argv) {
     } else if (FLAG.includes(a)) {
       if (v !== undefined) throw new Error(`${a} takes no value`);
       if (a === '--dry-run') out.dryRun = true;
-      else if (out.now) throw new Error('one of --status, --pull, --push');
+      else if (out.now) throw new Error('one of --status, --pull, --push, --retry-links');
       else out.now = a.slice(2);
     } else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
     else if (out.project) throw new Error(`one project, not "${out.project}" and "${a}"`);
     else out.project = a;
   }
   if (!out.project) throw new Error('a project is needed');
-  if (out.repo && !/^[\w.-]+\/[\w.-]+$/.test(out.repo)) throw new Error(`--repo must be owner/repo, not "${out.repo}"`);
-  if (out.now && (out.dryRun || out.limit !== Infinity)) throw new Error(`--${out.now} goes alone`);
+  if (out.repo !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(out.repo)) throw new Error(`--repo must be owner/repo, not "${out.repo}"`);
+  if (out.now && (out.dryRun || out.limit !== Infinity || out.repo !== undefined)) throw new Error(`--${out.now} goes alone (the repo comes from .claude/kotar.md)`);
   return out;
 }
 
@@ -179,7 +180,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error(`${o.project} is not on Store: github (.claude/kotar.md)`);
       process.exit(1);
     }
-    console.log(JSON.stringify(o.now === 'status' ? gs.status(o.project) : o.now === 'pull' ? await gs.pull(o.project) : await gs.push(o.project), null, 1));
+    const run = { status: () => gs.status(o.project), pull: () => gs.pull(o.project), push: () => gs.push(o.project), 'retry-links': () => gs.retryLinks(o.project) };
+    console.log(JSON.stringify(await run[o.now](), null, 1));
     process.exit(0);
   }
   const client = o.dryRun ? undefined : ghClient({ log: (m) => console.log(m) });

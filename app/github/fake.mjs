@@ -141,6 +141,9 @@ export function fakeGitHub({ repo = 'o/r', clock = { t: Date.parse('2026-12-07T1
       i.updated_at = tick();
       return view(i);
     },
+    userDeleteComment(id) {
+      for (const [n, list] of comments) if (list.some((c) => c.id === id)) { comments.set(n, list.filter((c) => c.id !== id)); issues.get(n).updated_at = tick(); }
+    },
     comment(n, text, login = 'someone') {
       const c = { id: nextId++, body: text, user: { login }, created_at: tick() };
       comments.set(n, [...(comments.get(n) ?? []), c]);

@@ -106,9 +106,15 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
   }
   const labelsNeeded = (issues) => [...new Set(issues.flatMap((i) => i.labels))].sort();
 
+  // An issue's id; a missing issue (404/410) is that link's problem only (`missing`), never the endpoint's.
   async function idOf(project, repo, n) {
     const k = `gh:id:${project}:${n}`;
-    if (!meta.get(k)) meta.set(k, (await api().get(`repos/${repo}/issues/${n}`)).id);
+    if (!meta.get(k)) {
+      try { meta.set(k, (await api().get(`repos/${repo}/issues/${n}`)).id); } catch (e) {
+        if (e instanceof GhError && [404, 410].includes(e.status)) e.missing = n;
+        throw e;
+      }
+    }
     return Number(meta.get(k));
   }
 
@@ -141,8 +147,13 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     const link = async (family, call) => {
       if (meta.get(`gh:${family}:${project}`)) return;
       try { await call(); } catch (e) {
-        if (oneLink(e)) return log(`${n.key}: GitHub refused one link (${e.message}); it stays in the hidden block`);
+        if (oneLink(e) || e.missing) return log(`${n.key}: GitHub refused one link (${e.message}); it stays in the hidden block`);
         if (!unsupported(e)) throw e;
+        // the endpoint said 404: unsupported only if this issue itself exists
+        try { await api().get(`repos/${repo}/issues/${self}`); } catch (x) {
+          if (x instanceof GhError && [404, 410].includes(x.status)) return log(`${n.key}: issue not found on GitHub; its links stay in the hidden block`);
+          throw x;
+        }
         meta.set(`gh:${family}:${project}`, e.message);
         log(`${family === 'nosub' ? 'sub-issues' : 'dependencies'} unavailable, kept in the hidden block: ${e.message}`);
       }
@@ -237,9 +248,9 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
       const all = await api().paginate(`repos/${repo}/issues/${num}/comments?per_page=100`);
       const last = Number(meta.get(`gh:clast:${project}:${num}`) ?? 0);
       overflow = overflowOf(all.filter((c) => isOverflowComment(c.body)));
-      // a first sight of the issue (fill, adoption) only records the cursor: its body already carries what other
-      // machines added to Guidance
-      if (cur && !adopted && !out.fill) fresh = all.filter((c) => !isOverflowComment(c.body) && c.id > last);
+      // an issue new to this db (fill, adoption) only records the cursor: its body already carries what other
+      // machines added to Guidance; a task known here takes the new ones (deduped below)
+      if (cur && !adopted) fresh = all.filter((c) => !isOverflowComment(c.body) && c.id > last);
       meta.set(`gh:cc:${project}:${num}`, issue.comments ?? all.length);
       if (all.length) meta.set(`gh:clast:${project}:${num}`, Math.max(last, ...all.map((c) => c.id)));
     }
@@ -279,8 +290,9 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
         store.setLinks(n.id, 'subtask_of', props.parent ? [tid(project, props.parent)] : [], { actor });
         store.setLinks(n.id, 'in_area', props.area ? [nodeId(project, 'area', props.area)] : [], { actor });
         setJ(`gh:sync:${project}:${key}`, { h: agreed, status: theirs, r: rawHash(issue) });
-        // links as GitHub holds them (the hidden block is written with them), so a fill does not re-send them
-        if (!getJ(`gh:links:${project}:${key}`)) setJ(`gh:links:${project}:${key}`,
+        // links as GitHub holds them (the hidden block is written with them): a fill does not re-send them, and a
+        // link another machine removed is not removed again
+        setJ(`gh:links:${project}:${key}`,
           { parent: isIssueKey(props.parent ?? '') ? props.parent : null, blocked: parsed.links.blocked_by.filter(isIssueKey).sort() });
         out[cur && !adopted ? 'applied' : 'created'].push(key);
       }
@@ -288,7 +300,7 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
         const n = store.getNode(tid(project, key));
         const g = n.props.sections?.Guidance ?? '';
         const lines = fresh.map((c) => `${c.user?.login ?? 'someone'} ${String(c.created_at).slice(0, 10)}: ${String(c.body).trim()}`)
-          .filter((l) => !g.split('\n').includes(l)); // another machine already put it in the body
+          .filter((l) => !g.includes(l)); // another machine already put it (all its lines) in the body
         store.patchNode(n.id, { sections: { ...(n.props.sections ?? {}), Guidance: [g, ...lines].filter(Boolean).join('\n') } }, { actor });
         out.comments += lines.length;
       }
@@ -363,6 +375,15 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     async pullIfStale(project) {
       if (!on(project) || clock() - Number(meta.get(`gh:pulled:${project}`) ?? 0) < staleMs) return null;
       try { return await gs.pull(project); } catch (e) { log(`pull failed: ${e.message}`); return null; }
+    },
+
+    // Turns sub-issues and dependencies back on after an endpoint was found missing, and sends every link again
+    // (one GitHub already has answers 422 and is skipped).
+    retryLinks(project) {
+      meta.del(`gh:nodeps:${project}`);
+      meta.del(`gh:nosub:${project}`);
+      for (const r of meta.list(`gh:links:${project}:`)) meta.del(r.k);
+      return gs.push(project);
     },
 
     status(project) {

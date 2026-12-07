@@ -30,9 +30,14 @@ export function labelColour(name) {
 
 // `<!-- ... -->` ends at the first `--`; JSON has `--` only inside strings, where - reads back the same.
 const hide = (obj) => JSON.stringify(obj).replace(/--/g, '\\u002d\\u002d');
-const MARK_RE = /<!-- kotar:key=([^ ]+) -->/g;
-// The old-key marker kotar wrote (the last one: a section's own text may quote another).
-export const markerOf = (body) => [...String(body ?? '').matchAll(MARK_RE)].at(-1)?.[1] ?? null;
+// The old-key marker is the line right before the hidden block (one newline between them, where sections are
+// separated by a blank line), so one quoted at the end of a section is text.
+const TAIL_MARK_RE = /<!-- kotar:key=([^ \n]+) -->\n$/;
+export const markerOf = (body) => split(body).mark;
+// Each section kotar writes starts with `<!-- kotar:sec=<name> -->` on the line before its heading: the split
+// follows these only, so a section's text may hold any `## ` line.
+const SEC_RE = /^<!-- kotar:sec=([^ \n]+) -->\n## [^\n]*$/gm;
+const secMark = (n) => `<!-- kotar:sec=${encodeURIComponent(n).replace(/-/g, '%2D')} -->`;
 export const OVERFLOW = '<!-- kotar:overflow -->';
 const PART_RE = /^<!-- kotar:section=(.+?) part=(\d+)\/(\d+) -->\n/;
 const PART_MAX = 60000;
@@ -73,19 +78,17 @@ export function toIssue(rec) {
   const links = Object.fromEntries(LINK_KINDS.map((k) => [k, [...(rec.links?.[k] ?? [])].sort()]).filter(([, v]) => v.length));
   if (Object.keys(links).length) hidden.links = links;
   if (p.kind && !KIND_LABEL[p.kind]) hidden.kind = p.kind;
-  hidden.sec = names;
 
   // a body past GitHub's limit moves its longest sections to kotar's overflow comments (a placeholder stays)
   const overflow = {};
-  const size = () => names.reduce((a, n) => a + (n in overflow ? 0 : String(sections[n] ?? '').length + n.length + 6), 0) + JSON.stringify(hidden).length + 200;
+  const size = () => names.reduce((a, n) => a + (n in overflow ? 0 : String(sections[n] ?? '').length) + 3 * n.length + 40, 0) + JSON.stringify(hidden).length + 200;
   for (const n of [...names].sort((a, b) => String(sections[b] ?? '').length - String(sections[a] ?? '').length)) {
     if (size() <= BODY_MAX - 1000) break;
     overflow[n] = String(sections[n]);
   }
-  const parts = names.map((n) => `## ${n}\n${n in overflow ? OVERFLOW : sections[n] ?? ''}`);
+  const parts = names.map((n) => `${secMark(n)}\n## ${n}\n${n in overflow ? OVERFLOW : sections[n] ?? ''}`);
   const mark = oldKey(rec);
-  if (mark) parts.push(`<!-- kotar:key=${mark} -->`);
-  parts.push(`${HIDDEN_OPEN}${hide(hidden).slice(1)} -->`);
+  parts.push(`${mark ? `<!-- kotar:key=${mark} -->\n` : ''}${HIDDEN_OPEN}${hide(hidden).slice(1)} -->`);
   const done = p.status === 'done';
   return { title: p.title ?? '', body: parts.join('\n\n'), labels: [...labels].sort(), state: done ? 'closed' : 'open', ...(done && { state_reason: 'completed' }),
     ...(Object.keys(overflow).length && { overflow }) };
@@ -95,37 +98,27 @@ export function toIssue(rec) {
 function split(body) {
   let text = String(body ?? '').replace(/\r\n/g, '\n');
   let hidden = null;
+  let mark = null;
   const at = text.lastIndexOf(HIDDEN_OPEN);
   if (at >= 0) {
     const end = text.indexOf(' -->', at);
     try {
       hidden = JSON.parse(`{${text.slice(at + HIDDEN_OPEN.length, end)}`);
-      text = text.slice(0, at).replace(/\n\n$/, '') + text.slice(end + 4);
+      let before = text.slice(0, at);
+      const m = before.match(TAIL_MARK_RE);
+      if (m) { mark = m[1]; before = before.slice(0, m.index); }
+      text = before.replace(/\n\n$/, '') + text.slice(end + 4);
     } catch { hidden = null; }
   }
-  const mark = [...text.matchAll(MARK_RE)].at(-1);
-  if (mark) text = text.slice(0, mark.index).replace(/\n\n$/, '') + text.slice(mark.index + mark[0].length);
-  return { text, hidden, mark: mark?.[1] ?? null };
+  return { text, hidden, mark };
 }
 
-// Sections from the body; text before the first heading is the Request. On an issue kotar wrote, the recorded names
-// (in their order) are found from the end, each the last `## <Name>` line before the next one's, so a section that
-// quotes a later heading (a Plan with a `## Tests` line) stays whole; a known name it did not record (a section added
-// on GitHub) starts one wherever it is. On an issue kotar never wrote, every `## ` line starts one.
-function sectionsOf(text, names, exact) {
-  const lines = [...text.matchAll(/^## (.+)$/gm)];
-  let heads;
-  if (!names) heads = lines;
-  else {
-    const found = [];
-    let end = Infinity;
-    for (const n of [...names].reverse()) {
-      const m = lines.filter((x) => x[1] === n && x.index < end).at(-1);
-      if (m) { found.push(m); end = m.index; }
-    }
-    const extra = lines.filter((x) => SECTION_ORDER.includes(x[1]) && !names.includes(x[1]));
-    heads = [...found, ...extra].sort((a, b) => a.index - b.index);
-  }
+// Sections from the body. kotar's own bodies split on their section markers only (exact text); a body without them
+// (an issue made on GitHub) splits on every `## ` line. Text before the first section is the Request.
+function sectionsOf(text) {
+  const marked = [...text.matchAll(SEC_RE)].map((m) => Object.assign(m, { name: decodeURIComponent(m[1]) }));
+  const exact = marked.length > 0;
+  const heads = exact ? marked : [...text.matchAll(/^## (.+)$/gm)].map((m) => Object.assign(m, { name: m[1] }));
   const out = {};
   const lead = text.slice(0, heads[0]?.index ?? text.length).trim();
   if (lead) out.Request = lead;
@@ -133,8 +126,8 @@ function sectionsOf(text, names, exact) {
     const from = m.index + m[0].length + 1;
     const to = i + 1 < heads.length ? heads[i + 1].index : text.length;
     let v = from > to ? '' : text.slice(from, to);
-    v = i + 1 < heads.length ? v.replace(/\n\n$/, '') : exact ? v : v.replace(/\s+$/, '');
-    out[m[1]] = v;
+    v = !exact ? v.replace(/\s+$/, '') : i + 1 < heads.length ? v.replace(/\n\n$/, '') : v;
+    out[m.name] = v;
   });
   return out;
 }
@@ -164,7 +157,7 @@ export function fromIssue(issue, prev = null, overflow = {}, { agreed = null } =
   props.title = issue.title ?? '';
   for (const f of ['priority', 'area']) if (props[f] === undefined && prev?.[f] !== undefined) props[f] = prev[f];
   props.status ??= prev?.status ?? 'new';
-  props.sections = sectionsOf(text, hidden ? h.sec ?? [] : null, !!hidden);
+  props.sections = sectionsOf(text);
   for (const [n, v] of Object.entries(props.sections)) if (v === OVERFLOW) props.sections[n] = overflow[n] ?? prev?.sections?.[n] ?? '';
   // plan approval: the label says whether; the hidden block (or the issue's time) says when
   if (names.includes(APPROVED_LABEL)) props.approved ??= issue.updated_at ?? 'github';
