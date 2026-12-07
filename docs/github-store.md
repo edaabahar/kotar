@@ -1,6 +1,12 @@
 # kotar: GitHub Issues as the board (`Store: github`)
 
-Status: spec, agreed with the user on 2026-12-07. First project: DogHotel (`edaabahar/doghotel-godot`, private).
+Status: built in 0.32.0 (ENH-006), agreed with the user on 2026-12-07. First project: DogHotel
+(`edaabahar/doghotel-godot`, private); the user runs its move on the machine that holds its board.
+
+Code: `app/github/map.mjs` (task <-> issue, pure), `gh.mjs` (the `gh api` transport, rate limits, pacing),
+`store.mjs` (create, push, pull, conflicts, comments), `migrate.mjs` (the move, and `--status` / `--pull` / `--push`),
+`fake.mjs` (the in-memory GitHub the tests use). `app/board.mjs` routes creates; `app/mcp/tools.mjs` pulls before
+reads and pushes after writes; `app/serve/server.mjs` pulls and pushes every 60 s.
 
 ## Why
 
@@ -42,6 +48,17 @@ task centrally, every machine reads the same thing, and the user can see and ste
 
 Labels that do not exist are created on first use (one colour per family). Unknown labels the user adds are kept.
 
+Built details:
+- A body over GitHub's 65,536 characters moves its longest sections into kotar's own comments
+  (`<!-- kotar:section=<name> part=i/n -->`; the body keeps `<!-- kotar:overflow -->` under the heading); a pull puts
+  them back and never reads them as Guidance. DogHotel has one such task (ENH-188's 143K Plan).
+- "Changed" is by hash: a task is dirty when its issue as kotar would write it differs from what was last agreed with
+  GitHub; GitHub changed an issue when its raw hash differs from the one last seen. An issue not in kotar's form (made
+  on the web, a hand-written section) is rewritten in it by the next push.
+- Closing an issue makes its task `done`; reopening a done one makes it `stuck: user` (reopened on GitHub).
+- A machine's first pull (an empty db) applies with actor `github:fill`, which wakes nobody; later pulls use `github`.
+- `Store: github` boards follow the daemon like `Store: db` ones (the hook's lease and wake).
+
 ## How it runs
 
 - **Create:** `task_create` in a `Store: github` project creates the issue first (it needs the network) and uses
@@ -56,8 +73,9 @@ Labels that do not exist are created on first use (one colour per family). Unkno
 - **When:** the daemon pulls every 60 s and on `board_wait`; `board`, `task_get` and `startable` pull first when the
   last pull is older than 60 s. An issue changed on GitHub (title, labels, body, a comment, closed) wakes the
   orchestrator like a UI edit.
-- **Limits:** `gh api` errors 403/429 with `retry-after` or `x-ratelimit-reset` wait and retry; secondary limits on
-  issue creation are kept by pacing creates (default 1 per second, slower after a refusal).
+- **Limits:** `gh api` errors 403/429 with `retry-after` or `x-ratelimit-reset` wait and retry (a secondary limit
+  without either waits a minute, doubling); secondary limits on issue creation are kept by pacing creates (default 1
+  per second, slower after a refusal, easing back after successes).
 
 ## Migration and `/kotar:sync`
 

@@ -2,6 +2,8 @@
 // Usage: node --experimental-sqlite --no-warnings app/github/migrate.mjs <project> [--repo owner/repo] [--dry-run] [--limit N]
 //   --dry-run  prints the labels and, per task, the issue title, labels and state; sends nothing
 //   --limit N  moves at most N more tasks this run (check them on GitHub, then run again)
+//   --status | --pull | --push   after the move (/kotar:sync): last pull and push, dirty tasks, failed pushes; or
+//              a pull or push now
 // One issue per task in key order (done ones closed), each with `<!-- kotar:key=<old key> -->`; `gh:map:` in meta after
 // each, so a stopped run resumes (meta, or the marker found in the repo's issues) and never duplicates. When every
 // task has its issue: local keys become #N (old key as alias), the bodies, sub-issues and dependencies are pushed,
@@ -140,6 +142,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const dryRun = args.includes('--dry-run');
   const store = openStore(opt('--db'));
+  const now = ['--status', '--pull', '--push'].find((f) => args.includes(f));
+  if (now) {
+    const gs = boardService(store, { github: { log: (m) => console.error(m) } }).github;
+    if (now !== '--status' && !gs.on(project)) {
+      console.error(`${project} is not on Store: github (.claude/kotar.md)`);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(now === '--status' ? gs.status(project) : now === '--pull' ? await gs.pull(project) : await gs.push(project), null, 1));
+    process.exit(0);
+  }
   const client = dryRun ? undefined : ghClient({ log: (m) => console.log(m) });
   const r = await migrate(store, project, { repo: opt('--repo'), dryRun, limit: opt('--limit') ? Number(opt('--limit')) : Infinity, client });
   if (!dryRun) console.log(JSON.stringify(r));
