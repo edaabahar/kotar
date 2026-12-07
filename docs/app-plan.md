@@ -5,7 +5,7 @@ Claude sessions read and write through, a live dashboard, and a project knowledg
 Free-form docs (architecture notes, palettes, attachments) stay as markdown in each repo; only the structured board
 state, time, tests, lessons, principles and the code graph move.
 
-Status: F0-F7.5 built (0.31.0). Open: the wake (`$.prompt.submit` from the hook) and the lease need a live run in a `Store: db` project; Pixy and DogHotel still run on `Store: vault` until their `.claude/kotar.md` is switched. Migration rule: a note past `new` with a Plan counts as approved (`approved: imported`); a `new` one with a Plan waits in the Inbox.
+Status: F0-F7.5 built (0.31.0); `Store: github` (GitHub Issues as the board, `docs/github-store.md`) in 0.32.0. Open: the wake (`$.prompt.submit` from the hook) and the lease need a live run in a `Store: db` project; Pixy and DogHotel still run on `Store: vault` until their `.claude/kotar.md` is switched. Migration rule: a note past `new` with a Plan counts as approved (`approved: imported`); a `new` one with a Plan waits in the Inbox.
 
 ## Why
 
@@ -138,6 +138,10 @@ kg_close(s, useful:[n3,n12], irrelevant:[n9], conclusion:"...", write?)  → fee
 
 ## Sync and other machines
 
+- **`Store: github` (0.32.0):** for a project used from several machines, the repo's GitHub issues are the board
+  (keys `#123`, fields on labels, body sections and a hidden block; sub-issues and dependencies); the db is the cache
+  and the log, the daemon pulls and pushes every 60 s, and `/kotar:sync` moves a db board there. No ref sync is needed
+  for its tasks. Spec and built details: `docs/github-store.md`.
 - **Repo export without touching the work:** state goes to `refs/kotar/state` (per project `board.json` +
   `events.jsonl` since the last export), written with git plumbing (`hash-object`, `mktree`, `commit-tree`,
   `update-ref`): no working tree, index, `main` history or worktree sees it.

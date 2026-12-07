@@ -1,6 +1,12 @@
 # kotar: GitHub Issues as the board (`Store: github`)
 
-Status: spec, agreed with the user on 2026-12-07. First project: DogHotel (`edaabahar/doghotel-godot`, private).
+Status: built in 0.32.0 (ENH-006), agreed with the user on 2026-12-07. First project: DogHotel
+(`edaabahar/doghotel-godot`, private); the user runs its move on the machine that holds its board.
+
+Code: `app/github/map.mjs` (task <-> issue, pure), `gh.mjs` (the `gh api` transport, rate limits, pacing),
+`store.mjs` (create, push, pull, conflicts, comments), `migrate.mjs` (the move, and `--status` / `--pull` / `--push`),
+`fake.mjs` (the in-memory GitHub the tests use). `app/board.mjs` routes creates; `app/mcp/tools.mjs` pulls before
+reads and pushes after writes; `app/serve/server.mjs` pulls and pushes every 60 s.
 
 ## Why
 
@@ -42,6 +48,38 @@ task centrally, every machine reads the same thing, and the user can see and ste
 
 Labels that do not exist are created on first use (one colour per family). Unknown labels the user adds are kept.
 
+Built details:
+- A body over GitHub's 65,536 characters moves its longest sections into kotar's own comments
+  (`<!-- kotar:section=<name> part=i/n -->`; the body keeps `<!-- kotar:overflow -->` under the heading); a pull puts
+  them back and never reads them as Guidance. DogHotel has one such task (ENH-188's 143K Plan).
+- "Changed" is by hash: a task is dirty when its issue as kotar would write it differs from what was last agreed with
+  GitHub; GitHub changed an issue when its raw hash differs from the one last seen. An issue not in kotar's form (made
+  on the web, a hand-written section) is rewritten in it by the next push.
+- Closing an issue makes its task `done`; reopening a done one makes it `stuck: user` (reopened on GitHub).
+- A machine's first pull (an empty db) applies with actor `github:fill`, which wakes nobody; later pulls use `github`.
+- `Store: github` boards follow the daemon like `Store: db` ones (the hook's lease and wake).
+- The move switches the store (kotar.md, project config) only when every final push went up; until then a pull
+  never applies GitHub's pre-move body over a task that was never agreed with GitHub (no `gh:sync`): push wins.
+- A machine that still has the board under old keys: a pulled issue whose marker or alias names a local task renames
+  that task to `#N` (aliases kept, subtasks too) and applies GitHub's version, so no task exists twice.
+- Comments: fetched by id when the issue changed on GitHub or its count moved; an issue new to this db (fill,
+  adoption) only records the cursor; the ids of the comments applied to Guidance go in the hidden block (`cids`, the
+  newest 200), so a comment another machine already put in the body is not added again. The text is normalised to
+  `\n` and trimmed.
+- Links: one call per link; 422 (exists, or refused for that pair) or a missing target issue skips that link (kept in
+  the hidden block); a 404/410 from the endpoint of an issue that exists turns the family off for the project, until
+  `migrate.mjs <project> --retry-links`. A pull records the links GitHub holds (read from the parent's sub-issues and the
+  issue's dependencies when the hidden block differs from the last links confirmed here; never the hidden block
+  itself), so a fill does not re-send them, a link another machine removed is not removed again, and a link whose
+  POST failed is sent on the next push.
+- A push reads the issue first: changed on GitHub since the last agreement, it goes through the pull's conflict path
+  before the PATCH (no blind overwrite between two machines).
+- Each section kotar writes has `<!-- kotar:sec=<name> -->` on the line before its heading, and the split follows
+  only those, so a section's text may hold any `## ` line (a text line that starts like a marker gets one more
+  leading `\` in the body, taken off on the way back); a body without them (made on GitHub) splits on its
+  headings. The old-key marker is the line right before the hidden block. Time
+  marks made under an old key count for the new one (`task.rename` events). An issue's `#N` key cannot be renamed.
+
 ## How it runs
 
 - **Create:** `task_create` in a `Store: github` project creates the issue first (it needs the network) and uses
@@ -56,8 +94,9 @@ Labels that do not exist are created on first use (one colour per family). Unkno
 - **When:** the daemon pulls every 60 s and on `board_wait`; `board`, `task_get` and `startable` pull first when the
   last pull is older than 60 s. An issue changed on GitHub (title, labels, body, a comment, closed) wakes the
   orchestrator like a UI edit.
-- **Limits:** `gh api` errors 403/429 with `retry-after` or `x-ratelimit-reset` wait and retry; secondary limits on
-  issue creation are kept by pacing creates (default 1 per second, slower after a refusal).
+- **Limits:** `gh api` errors 403/429 with `retry-after` or `x-ratelimit-reset` wait and retry (a secondary limit
+  without either waits a minute, doubling); secondary limits on issue creation are kept by pacing creates (default 1
+  per second, slower after a refusal, easing back after successes).
 
 ## Migration and `/kotar:sync`
 

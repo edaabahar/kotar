@@ -13,13 +13,19 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   const tool = (name, description, properties, required, run) =>
     ({ name, description, inputSchema: { type: 'object', properties, required }, run });
   const proj = (a) => board.resolveProject(a.project ?? cwd);
+  // Store: github: these reads pull first when the last pull is stale; these writes push right after.
+  const PULL_FIRST = new Set(['board', 'task_get', 'startable']);
+  const PUSH_AFTER = new Set(['task_create', 'task_rename', 'task_update', 'task_transition', 'plan_set', 'plan_approve', 'kg_close']);
+  const gh = board.github;
   // The orchestrator's watch inside its own turn: wake-worthy events after `since` (now when omitted), or none at
   // the timeout. Reads the store, so it works with or without the daemon (alerts only come from the daemon).
   const waitFor = async (a) => {
     const p = proj(a);
     const since = a.since ?? store.lastSeq();
     const end = Date.now() + Math.min(a.timeout ?? 600, 1800) * 1000;
+    if (gh?.on(p)) await gh.pull(p).catch(() => {}); // GitHub edits since the last pull wake it too
     for (;;) {
+      if (gh?.on(p)) await gh.pullIfStale(p);
       const all = store.eventsSince(since, 5000);
       const events = all.filter((e) => e.project === p && wakes(e));
       if (events.length || Date.now() >= end) return { seq: all.length ? all.at(-1).seq : since, events: events.map((e) => ({ seq: e.seq, line: line(e) })) };
@@ -135,7 +141,15 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
       const t = TOOLS.find((x) => x.name === params?.name);
       if (!t) return send({ id, error: { code: -32602, message: `Unknown tool ${params?.name}` } });
       try {
-        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(await t.run(params.arguments || {})) }] } });
+        const a = params.arguments || {};
+        const p = gh && (PULL_FIRST.has(t.name) || PUSH_AFTER.has(t.name)) ? (() => { try { const x = proj(a); return gh.on(x) ? x : null; } catch { return null; } })() : null;
+        if (p && PULL_FIRST.has(t.name)) await gh.pullIfStale(p);
+        const out = await t.run(a);
+        if (p && PUSH_AFTER.has(t.name)) {
+          const r = await gh.push(p).catch((e) => ({ failed: [{ error: e.message }] }));
+          if (r.failed?.length && out && typeof out === 'object' && !Array.isArray(out)) out.github = `push failed (the daemon retries): ${r.failed.map((f) => f.error).join('; ')}`;
+        }
+        return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(out) }] } });
       } catch (e) {
         return send({ id, result: { content: [{ type: 'text', text: String(e?.message || e) }], isError: true } });
       }

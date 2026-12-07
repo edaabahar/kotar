@@ -34,8 +34,10 @@ export function readToken() {
   return fs.readFileSync(f, 'utf8').trim();
 }
 
-export function startServer({ store = openStore(), port = 4747, host = '127.0.0.1', token = readToken(), tick = { tail: 250, beats: 5000, git: 10000, time: 30000, sync: 3600_000 } } = {}) {
-  const board = boardService(store);
+// `github`: options for Store: github projects (app/github/store.mjs; tests pass a client on a fake transport).
+export function startServer({ store = openStore(), port = 4747, host = '127.0.0.1', token = readToken(), tick = { tail: 250, beats: 5000, git: 10000, time: 30000, sync: 3600_000 }, github } = {}) {
+  tick = { github: 60_000, ...tick };
+  const board = boardService(store, { github });
   const kg = kgService(store);
   const mcp = mcpHandler(store, { actor: 'remote', board, kg });
   const clients = new Set();
@@ -134,6 +136,26 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     }
   }
 
+  // Store: github: every 60 s pull what changed on GitHub (its events wake like a UI edit), then push what is dirty
+  // here, failed pushes included. One run at a time; a failure is one alert per message.
+  let ghBusy = false;
+  async function githubSync() {
+    if (ghBusy) return;
+    ghBusy = true;
+    try {
+      for (const p of store.projects()) {
+        if (!board.github.on(p.id)) continue;
+        try {
+          await board.github.pull(p.id);
+          const r = await board.github.push(p.id);
+          if (r.failed.length) alert(p.id, null, `github-push@${r.failed[0].error}`, `GitHub push failed for ${r.failed.map((f) => f.key).join(', ')}: ${r.failed[0].error}`);
+        } catch (e) { alert(p.id, null, `github@${e.message}`, `GitHub sync failed: ${e.message}`); }
+      }
+    } finally { ghBusy = false; }
+  }
+  // A UI write on a Store: github board goes up at once (the timer retries a failure).
+  const pushAfter = (p) => { if (p && board.github.on(p)) board.github.push(p).catch(() => {}); };
+
   // UI commands: validate through the board service (the rules refuse what the flow forbids), then ack or reject.
   function command({ op, args = {} }) {
     const p = args.project;
@@ -178,7 +200,12 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
     const [, a, p, b, c] = parts;
     if (a === 'projects') return board.projects();
     if (a === 'events') return store.eventsSince(Number(q('since') ?? 0), Number(q('limit') ?? 500));
-    if (a === 'cmd' && req.method === 'POST') return command(await body(req));
+    if (a === 'cmd' && req.method === 'POST') {
+      const msg = await body(req);
+      const out = await command(msg);
+      pushAfter(msg.args?.project);
+      return out;
+    }
     if (a === 'lease' && req.method === 'POST') {
       const { project, session, host: h = os.hostname() } = await body(req);
       const cur = leases.get(project);
@@ -256,12 +283,20 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
           ws.send({ type: 'snapshot', seq: seen, projects: board.projects(), derived: store.projects().map((p) => derived.get(p.id)?.d ?? derive(p.id)) });
           for (const e of msg.since ? store.eventsSince(msg.since, 1000) : []) ws.send({ type: 'event', ...e });
         } else if (msg.type === 'cmd') {
-          try {
-            ws.send({ type: 'ack', id: msg.id, result: command(msg) });
-            tail(); // the change shows at once, not at the next tick
-          } catch (e) {
-            ws.send({ type: 'reject', id: msg.id, why: e.message });
-          }
+          // a create on a Store: github board waits for its issue number; anything that throws is a reject
+          const reject = (e) => ws.send({ type: 'reject', id: msg.id, why: e?.message ?? String(e) });
+          // after the ack nothing may reject it: the follow-ups' errors are the server's, not the command's
+          const ack = (result) => {
+            ws.send({ type: 'ack', id: msg.id, result });
+            try {
+              tail(); // the change shows at once, not at the next tick
+              pushAfter(msg.args?.project);
+            } catch (e) { console.error(`kotar serve: after ${msg.op}: ${e.message}`); }
+          };
+          let result;
+          try { result = command(msg); } catch (e) { reject(e); return; }
+          if (result && typeof result.then === 'function') result.then(ack, reject);
+          else ack(result);
         }
       },
       onClose: (ws) => clients.delete(ws),
@@ -271,13 +306,13 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
 
   const timers = [
     setInterval(tail, tick.tail), setInterval(beats, tick.beats), setInterval(gitCheck, tick.git),
-    setInterval(timeRules, tick.time), setInterval(hourlySync, tick.sync),
+    setInterval(timeRules, tick.time), setInterval(hourlySync, tick.sync), setInterval(githubSync, tick.github),
   ];
   gitCheck();
   return new Promise((resolve) => server.listen(port, host, () => resolve({
     url: `http://${host === '0.0.0.0' ? 'localhost' : host}:${server.address().port}`,
     port: server.address().port,
-    tail, beats, timeRules, gitCheck, command,
+    tail, beats, timeRules, gitCheck, command, githubSync,
     close: () => new Promise((r) => {
       timers.forEach(clearInterval);
       for (const w of [...waiters]) w.resolve([]);
