@@ -62,13 +62,18 @@ Built details:
   never applies GitHub's pre-move body over a task that was never agreed with GitHub (no `gh:sync`): push wins.
 - A machine that still has the board under old keys: a pulled issue whose marker or alias names a local task renames
   that task to `#N` (aliases kept, subtasks too) and applies GitHub's version, so no task exists twice.
-- Comments: fetched by id when the issue changed on GitHub or its count moved; a first sight (fill, adoption) only
-  records the cursor, and a comment line already in Guidance (another machine put it in the body) is not added again.
-- Links: one call per link; 422 (exists, or refused for that pair) skips that link, 404/410 turn the family off for the
-  project (hidden block only). A pull records the links GitHub holds, so a fill does not re-send them.
+- Comments: fetched by id when the issue changed on GitHub or its count moved; an issue new to this db (fill,
+  adoption) only records the cursor; a comment whose whole text is already in Guidance (another machine put it in the
+  body) is not added again.
+- Links: one call per link; 422 (exists, or refused for that pair) or a missing target issue skips that link (kept in
+  the hidden block); a 404/410 from the endpoint of an issue that exists turns the family off for the project, until
+  `migrate.mjs <project> --retry-links`. A pull records the links GitHub holds, so a fill does not re-send them and a
+  link another machine removed is not removed again.
 - A push reads the issue first: changed on GitHub since the last agreement, it goes through the pull's conflict path
   before the PATCH (no blind overwrite between two machines).
-- Sections are split on the recorded names from the end, so a section quoting a later heading stays whole. Time
+- Each section kotar writes has `<!-- kotar:sec=<name> -->` on the line before its heading, and the split follows
+  only those, so a section's text may hold any `## ` line; a body without them (made on GitHub) splits on its
+  headings. The old-key marker is the line right before the hidden block. Time
   marks made under an old key count for the new one (`task.rename` events). An issue's `#N` key cannot be renamed.
 
 ## How it runs

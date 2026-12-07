@@ -42,7 +42,7 @@ The script: `node --experimental-sqlite --no-warnings <this skill's directory>/.
 
 - **Status:** `... migrate.mjs <project> --status`: store, repo, last pull and push, dirty tasks (changed here, not yet
   on GitHub), failed pushes (the daemon retries them every 60 s), and whether dependencies or sub-issues fell back to
-  the hidden block.
+  the hidden block (`--retry-links` turns them back on and sends the links again).
 - **Pull now / push now:** `--pull` / `--push`. The daemon (`kotar serve`) does both every 60 s; `board`, `task_get`
   and `startable` pull first when the last pull is older than 60 s; every task write pushes right after.
 - **The user on GitHub:** edits to the title, labels, body or state, and comments, come back on the next pull and
