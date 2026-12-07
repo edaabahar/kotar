@@ -208,8 +208,14 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     // its #N key (aliases kept), and GitHub's version is applied to it, so no task exists twice.
     let adopted = false;
     if (!cur) {
-      const olds = new Set([markerOf(issue.body), ...(fromIssue(issue).props.alias ?? [])].filter((k) => k && !isIssueKey(k)));
-      const old = olds.size ? store.nodes(project, 'task').find((t) => !isIssueKey(t.key) && [t.key, ...(t.props.alias ?? [])].some((k) => olds.has(k))) : null;
+      // old key or alias -> the local task still under an old key (built once per pull)
+      out.oldKeys ??= new Map(store.nodes(project, 'task').filter((t) => !isIssueKey(t.key))
+        .flatMap((t) => [t.key, ...(t.props.alias ?? [])].map((k) => [k, t.key])));
+      const olds = out.oldKeys.size ? [markerOf(issue.body), ...(fromIssue(issue).props.alias ?? [])].filter((k) => k && !isIssueKey(k)) : [];
+      const hit = olds.map((k) => out.oldKeys.get(k)).find((k) => k && store.getNode(tid(project, k)));
+      // a subtask its parent's adoption renamed (BUG-001.1 -> #5.1) is found by its aliases
+      const old = hit ? store.getNode(tid(project, hit)) : olds.length
+        ? store.nodes(project, 'task').find((t) => !isIssueKey(t.key) && [t.key, ...(t.props.alias ?? [])].some((k) => olds.includes(k))) : null;
       if (old) {
         svc.renameTask(project, old.key, key, { actor: 'github', reason: `on GitHub as ${key}` });
         cur = store.getNode(tid(project, key));

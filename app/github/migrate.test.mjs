@@ -144,6 +144,7 @@ for (const bad of [['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit
   const b5 = boardService(s5);
   const A = b5.taskCreate('m', { kind: 'bug', title: 'A' }).key;
   const B = b5.taskCreate('m', { kind: 'enh', title: 'B', blockedBy: [A] }).key;
+  const C = b5.subtaskCreate('m', { parent: B, sub: 'question', title: 'C' }).key;
   b5.transition('m', A, 'planning'); // a time mark under the old key
   const ex = s5.exportProject('m'); // the old board, as another machine still has it
   const f5 = fakeGitHub({ repo: 'eda/m' });
@@ -184,7 +185,9 @@ for (const bad of [['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit
   for (const e of ex.edges) s6.link(e.src, e.dst, e.kind, { props: e.props, weight: e.weight });
   const b6 = boardService(s6, { github: { client: c5 } });
   await b6.github.pull('m');
-  assert.deepEqual(s6.nodes('m', 'task').map((n) => n.key).sort(), ['#1', '#2']);
+  assert.deepEqual(s6.nodes('m', 'task').map((n) => n.key).sort(), ['#1', '#2', '#3']);
+  assert.deepEqual([b6.taskGet('m', '#3').props.parent, b6.taskGet('m', '#3').props.alias.includes(C)], ['#2', true]);
+  assert.deepEqual(b6.taskGet('m', '#2').subtasks.map((x) => x.key), ['#3']);
   assert.deepEqual([b6.taskGet('m', '#2').props.alias, b6.taskGet('m', '#2').blockedBy], [[B], ['#1']]);
   assert.ok(!b6.startable('m').some((x) => !x.key.startsWith('#')));
   // 3: its first pull takes the comment from the body only (once)

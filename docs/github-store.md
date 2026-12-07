@@ -58,6 +58,18 @@ Built details:
 - Closing an issue makes its task `done`; reopening a done one makes it `stuck: user` (reopened on GitHub).
 - A machine's first pull (an empty db) applies with actor `github:fill`, which wakes nobody; later pulls use `github`.
 - `Store: github` boards follow the daemon like `Store: db` ones (the hook's lease and wake).
+- The move switches the store (kotar.md, project config) only when every final push went up; until then a pull
+  never applies GitHub's pre-move body over a task that was never agreed with GitHub (no `gh:sync`): push wins.
+- A machine that still has the board under old keys: a pulled issue whose marker or alias names a local task renames
+  that task to `#N` (aliases kept, subtasks too) and applies GitHub's version, so no task exists twice.
+- Comments: fetched by id when the issue changed on GitHub or its count moved; a first sight (fill, adoption) only
+  records the cursor, and a comment line already in Guidance (another machine put it in the body) is not added again.
+- Links: one call per link; 422 (exists, or refused for that pair) skips that link, 404/410 turn the family off for the
+  project (hidden block only). A pull records the links GitHub holds, so a fill does not re-send them.
+- A push reads the issue first: changed on GitHub since the last agreement, it goes through the pull's conflict path
+  before the PATCH (no blind overwrite between two machines).
+- Sections are split on the recorded names from the end, so a section quoting a later heading stays whole. Time
+  marks made under an old key count for the new one (`task.rename` events). An issue's `#N` key cannot be renamed.
 
 ## How it runs
 

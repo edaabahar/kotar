@@ -31,7 +31,9 @@ The script: `node --experimental-sqlite --no-warnings <this skill's directory>/.
    stopped run is safe: run the same command again; it resumes from the `gh:map:` entries and the
    `<!-- kotar:key=... -->` markers and never makes an issue twice. It ends with `done:`; the JSON says `done: true`.
    Then the local tasks are `#N` (the old key stays an alias), sub-issues and dependencies are linked, and
-   `.claude/kotar.md` says `- Store: github` and `- GitHub: owner/repo`, committed in the project.
+   `.claude/kotar.md` says `- Store: github` and `- GitHub: owner/repo`, committed in the project. If some final
+   pushes failed it ends with `done: false` and the board stays on its old store: run it again. Options it does not
+   know, or a `--limit` that is not a whole number, stop it before anything is sent.
 5. Ask the user to push that commit (kotar never pushes unless `Push: yes`).
 6. **Other machines:** `git pull` the project, update the plugin; their first pull (the daemon, or any `board` read)
    fills their db from the issues. No db sync is needed for tasks any more.
