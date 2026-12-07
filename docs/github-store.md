@@ -63,16 +63,20 @@ Built details:
 - A machine that still has the board under old keys: a pulled issue whose marker or alias names a local task renames
   that task to `#N` (aliases kept, subtasks too) and applies GitHub's version, so no task exists twice.
 - Comments: fetched by id when the issue changed on GitHub or its count moved; an issue new to this db (fill,
-  adoption) only records the cursor; a comment whose whole text is already in Guidance (another machine put it in the
-  body) is not added again.
+  adoption) only records the cursor; the ids of the comments applied to Guidance go in the hidden block (`cids`, the
+  newest 200), so a comment another machine already put in the body is not added again. The text is normalised to
+  `\n` and trimmed.
 - Links: one call per link; 422 (exists, or refused for that pair) or a missing target issue skips that link (kept in
   the hidden block); a 404/410 from the endpoint of an issue that exists turns the family off for the project, until
-  `migrate.mjs <project> --retry-links`. A pull records the links GitHub holds, so a fill does not re-send them and a
-  link another machine removed is not removed again.
+  `migrate.mjs <project> --retry-links`. A pull records the links GitHub holds (read from the parent's sub-issues and the
+  issue's dependencies when the hidden block differs from the last links confirmed here; never the hidden block
+  itself), so a fill does not re-send them, a link another machine removed is not removed again, and a link whose
+  POST failed is sent on the next push.
 - A push reads the issue first: changed on GitHub since the last agreement, it goes through the pull's conflict path
   before the PATCH (no blind overwrite between two machines).
 - Each section kotar writes has `<!-- kotar:sec=<name> -->` on the line before its heading, and the split follows
-  only those, so a section's text may hold any `## ` line; a body without them (made on GitHub) splits on its
+  only those, so a section's text may hold any `## ` line (a text line that starts like a marker gets one more
+  leading `\` in the body, taken off on the way back); a body without them (made on GitHub) splits on its
   headings. The old-key marker is the line right before the hidden block. Time
   marks made under an old key count for the new one (`task.rename` events). An issue's `#N` key cannot be renamed.
 

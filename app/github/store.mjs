@@ -36,6 +36,8 @@ const rateLimited = (e) => e instanceof GhError && (e.status === 429 || (e.statu
 // A repo or plan without the endpoint (the whole project falls back to the hidden block); a 422 is about one link
 // (it exists already, or GitHub refuses that pair) and is skipped alone.
 const unsupported = (e) => e instanceof GhError && [404, 410].includes(e.status);
+// Comment ids applied to Guidance, kept in the hidden block (props.cids): the newest this many.
+const CIDS_MAX = 200;
 const oneLink = (e) => e instanceof GhError && e.status === 422;
 
 export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date.now, log = () => {} } = {}) {
@@ -208,6 +210,26 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     return run;
   };
 
+  // The sub-issue parent and blockers GitHub has for issue num, as gh:links holds them. The last confirmed links
+  // stand where the hidden block agrees with them, for a family that is off, and when a read fails (a push then
+  // sends the difference; a link GitHub has already answers 422 and is skipped).
+  async function actualLinks(project, repo, num, parsed) {
+    const was = getJ(`gh:links:${project}:#${num}`) ?? { parent: null, blocked: [] };
+    const parent = isIssueKey(parsed.props.parent ?? '') ? parsed.props.parent : null;
+    const blocked = parsed.links.blocked_by.filter(isIssueKey).sort();
+    const out = { parent: was.parent, blocked: was.blocked };
+    try {
+      if (parent !== was.parent && !meta.get(`gh:nosub:${project}`)) {
+        // the hidden block's parent holds this issue, or the last confirmed parent stands
+        const kids = parent ? await api().paginate(`repos/${repo}/issues/${numOf(parent)}/sub_issues?per_page=100`) : [];
+        if (kids.some((k) => k.number === num)) out.parent = parent;
+      }
+      if (JSON.stringify(blocked) !== JSON.stringify(was.blocked) && !meta.get(`gh:nodeps:${project}`))
+        out.blocked = (await api().paginate(`repos/${repo}/issues/${num}/dependencies/blocked_by?per_page=100`)).map((i) => `#${i.number}`).sort();
+    } catch (e) { log(`#${num}: links not read (${e.message}); the next push sends them again`); }
+    return out;
+  }
+
   // Applies one issue from GitHub to the db (actor github). GitHub wins for what changed there; a task also changed
   // here keeps GitHub's fields and gets its local status change back when the flow allows it, else stuck: user.
   async function applyIssue(project, repo, issue, out) {
@@ -257,9 +279,12 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     if (issue.updated_at) meta.set(`gh:upd:${project}:${num}`, issue.updated_at);
     if (!rawChanged && !fresh.length) return;
     const actor = out.fill ? 'github:fill' : 'github'; // the first fill of a machine's db wakes nobody
+    const parsed = rawChanged ? fromIssue(issue, cur?.props ?? null, overflow, { agreed: syn ? { status: syn.status } : null }) : null;
+    // the links GitHub has, so a push still sends what never went up (a failed POST) and not what another machine
+    // already sent or removed: read only when the hidden block differs from the last links confirmed here
+    const links = parsed ? await actualLinks(project, repo, num, parsed) : null;
     store.tx(() => {
       if (rawChanged) {
-        const parsed = fromIssue(issue, cur?.props ?? null, overflow, { agreed: syn ? { status: syn.status } : null });
         const props = { ...parsed.props, ...(cur?.props.claim && { claim: cur.props.claim }) };
         // agreed: what GitHub holds. A task that differs from it (a local status put back below, or an issue not in
         // kotar's form, e.g. made on the web without a status label) is dirty, and the next push writes kotar's form.
@@ -290,18 +315,18 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
         store.setLinks(n.id, 'subtask_of', props.parent ? [tid(project, props.parent)] : [], { actor });
         store.setLinks(n.id, 'in_area', props.area ? [nodeId(project, 'area', props.area)] : [], { actor });
         setJ(`gh:sync:${project}:${key}`, { h: agreed, status: theirs, r: rawHash(issue) });
-        // links as GitHub holds them (the hidden block is written with them): a fill does not re-send them, and a
-        // link another machine removed is not removed again
-        setJ(`gh:links:${project}:${key}`,
-          { parent: isIssueKey(props.parent ?? '') ? props.parent : null, blocked: parsed.links.blocked_by.filter(isIssueKey).sort() });
+        setJ(`gh:links:${project}:${key}`, links);
         out[cur && !adopted ? 'applied' : 'created'].push(key);
       }
       if (fresh.length) {
         const n = store.getNode(tid(project, key));
         const g = n.props.sections?.Guidance ?? '';
-        const lines = fresh.map((c) => `${c.user?.login ?? 'someone'} ${String(c.created_at).slice(0, 10)}: ${String(c.body).trim()}`)
-          .filter((l) => !g.includes(l)); // another machine already put it (all its lines) in the body
-        store.patchNode(n.id, { sections: { ...(n.props.sections ?? {}), Guidance: [g, ...lines].filter(Boolean).join('\n') } }, { actor });
+        // by id: the ids applied (here or on another machine, which pushed them in the hidden block) are skipped
+        const seen = new Set(n.props.cids ?? []);
+        const take = fresh.filter((c) => !seen.has(c.id));
+        const lines = take.map((c) => `${c.user?.login ?? 'someone'} ${String(c.created_at).slice(0, 10)}: ${String(c.body).replace(/\r\n?/g, '\n').trim()}`);
+        const cids = [...seen, ...take.map((c) => c.id)].sort((x, y) => x - y).slice(-CIDS_MAX);
+        if (take.length) store.patchNode(n.id, { cids, sections: { ...(n.props.sections ?? {}), Guidance: [g, ...lines].filter(Boolean).join('\n') } }, { actor });
         out.comments += lines.length;
       }
     });

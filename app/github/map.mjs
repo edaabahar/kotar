@@ -38,6 +38,10 @@ export const markerOf = (body) => split(body).mark;
 // follows these only, so a section's text may hold any `## ` line.
 const SEC_RE = /^<!-- kotar:sec=([^ \n]+) -->\n## [^\n]*$/gm;
 const secMark = (n) => `<!-- kotar:sec=${encodeURIComponent(n).replace(/-/g, '%2D')} -->`;
+// A section's own line that starts like a marker gets one more backslash in the body (and loses it on the way back),
+// so only kotar's markers split.
+const escSec = (t) => String(t).replace(/^(\\*)(<!-- kotar:sec=)/gm, '\\$1$2');
+const unescSec = (t) => t.replace(/^\\(\\*<!-- kotar:sec=)/gm, '$1');
 export const OVERFLOW = '<!-- kotar:overflow -->';
 const PART_RE = /^<!-- kotar:section=(.+?) part=(\d+)\/(\d+) -->\n/;
 const PART_MAX = 60000;
@@ -86,7 +90,7 @@ export function toIssue(rec) {
     if (size() <= BODY_MAX - 1000) break;
     overflow[n] = String(sections[n]);
   }
-  const parts = names.map((n) => `${secMark(n)}\n## ${n}\n${n in overflow ? OVERFLOW : sections[n] ?? ''}`);
+  const parts = names.map((n) => `${secMark(n)}\n## ${n}\n${n in overflow ? OVERFLOW : escSec(sections[n] ?? '')}`);
   const mark = oldKey(rec);
   parts.push(`${mark ? `<!-- kotar:key=${mark} -->\n` : ''}${HIDDEN_OPEN}${hide(hidden).slice(1)} -->`);
   const done = p.status === 'done';
@@ -126,7 +130,7 @@ function sectionsOf(text) {
     const from = m.index + m[0].length + 1;
     const to = i + 1 < heads.length ? heads[i + 1].index : text.length;
     let v = from > to ? '' : text.slice(from, to);
-    v = !exact ? v.replace(/\s+$/, '') : i + 1 < heads.length ? v.replace(/\n\n$/, '') : v;
+    v = !exact ? v.replace(/\s+$/, '') : unescSec(i + 1 < heads.length ? v.replace(/\n\n$/, '') : v);
     out[m.name] = v;
   });
   return out;

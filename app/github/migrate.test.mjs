@@ -127,6 +127,7 @@ fs.rmSync(root, { recursive: true, force: true });
 assert.deepEqual(parseArgs(['dh', '--limit=3']), { project: 'dh', repo: undefined, db: undefined, dryRun: false, limit: 3, now: null });
 assert.equal(parseArgs(['dh', '--limit', '0']).limit, 0);
 assert.equal(parseArgs(['--dry-run', 'dh', '--repo=o/r']).repo, 'o/r');
+assert.throws(() => parseArgs(['dh', '--repo=']), /--repo needs a value/); // third review nit: an empty --repo=
 assert.equal(parseArgs(['dh', '--retry-links']).now, 'retry-links');
 for (const bad of [['dh', '--repo='], ['dh', '--status', '--repo', 'o/r'], ['dh', '--dryrun'], ['dh', '--limit', 'abc'], ['dh', '--limit=-1'], ['dh', '--limit=2.5'], ['dh', '--limit'], ['dh', 'x'], [], ['dh', '--status', '--limit', '3'], ['dh', '--repo', 'nope']])
   assert.throws(() => parseArgs(bad), Error, bad.join(' '));
@@ -229,6 +230,36 @@ for (const bad of [['dh', '--repo='], ['dh', '--status', '--repo', 'o/r'], ['dh'
   assert.equal(b5g.github.status('m').dependencies, 'hidden block only');
   const rr = await b5g.github.retryLinks('m');
   assert.deepEqual([rr.failed, b5g.github.status('m').dependencies], [[], undefined]);
+  // third review 1: a short comment that is part of an earlier one still comes, once on each machine (by id)
+  f5.comment(1, 'ok then, ship it', 'eda');
+  await b5g.github.pull('m');
+  await b5g.github.push('m');
+  f5.comment(1, 'ok', 'eda');
+  assert.equal((await b5g.github.pull('m')).comments, 1);
+  await b5g.github.push('m');
+  await b6.github.pull('m');
+  for (const b of [b5g, b6]) assert.equal(b.taskGet('m', '#1').props.sections.Guidance.split('\n').filter((l) => l === 'eda 2026-12-07: ok').length, 1);
+  // third review 2: a CRLF comment is the same text on both machines, once
+  f5.comment(1, 'one\r\ntwo', 'eda');
+  await b5g.github.pull('m');
+  await b5g.github.push('m');
+  await b6.github.pull('m');
+  for (const b of [b5g, b6]) {
+    const g = b.taskGet('m', '#1').props.sections.Guidance;
+    assert.deepEqual([g.split('eda 2026-12-07: one\ntwo').length, g.includes('\r')], [2, false]);
+  }
+  assert.deepEqual([b5g.github.dirty('m'), (await b6.github.pull('m')).comments], [[], 0]);
+  // third review 3: a dependency whose POST failed is sent again after a pull (gh:links is what GitHub has)
+  b5g.setBlockedBy('m', '#2', []);
+  await b5g.github.push('m');
+  f5.failWhen = (m, p) => m === 'POST' && p.endsWith('/issues/2/dependencies/blocked_by');
+  b5g.setBlockedBy('m', '#2', ['#1']);
+  assert.deepEqual((await b5g.github.push('m')).failed.map((x) => x.key), ['#2']);
+  f5.failWhen = null;
+  f5.userEdit(2, { title: 'B, renamed on GitHub' });
+  await b5g.github.pull('m');
+  assert.deepEqual((await b5g.github.push('m')).failed, []);
+  assert.deepEqual(f5.blockedBy(2), [1]);
   fs.rmSync(root2, { recursive: true, force: true });
 }
 console.log('migrate ok');

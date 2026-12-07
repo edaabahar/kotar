@@ -176,6 +176,14 @@ assert.deepEqual(gh.status('g').dirty, ['#2']);
 r = await gh.push('g');
 assert.deepEqual([r.pushed, gh.status('g').failed], [['#2'], []]);
 
+// third review nit: a 404 from the dependency endpoint for an issue deleted on GitHub leaves dependencies on
+const lost = await b.taskCreate('g', { kind: 'bug', title: 'Lost', priority: 'low' });
+fake.failWhen = (m, p) => { if (m === 'POST' && p.endsWith(`/issues/${lost.key.slice(1)}/dependencies/blocked_by`)) fake.issues.delete(Number(lost.key.slice(1))); return false; };
+b.setBlockedBy('g', lost.key, ['#2']);
+r = await gh.push('g');
+fake.failWhen = null;
+assert.deepEqual([r.failed, gh.status('g').dependencies], [[], undefined]);
+
 // a repo without the dependency endpoints: the link stays in the hidden block
 fake.noDeps();
 b.setBlockedBy('g', '#6', ['#2']);

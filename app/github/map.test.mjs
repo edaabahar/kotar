@@ -96,6 +96,10 @@ assert.deepStrictEqual([back(tail).props.sections.Symptom, back(tail).props.alia
 const two = { ...toIssue(base), labels: ['enhancement', 'status: running', 'status: hold'] };
 assert.equal(fromIssue(two, null, {}, { agreed: { status: 'running' } }).props.status, 'hold');
 assert.equal(fromIssue({ ...two, labels: ['enhancement', 'status: hold', 'status: running'] }, null, {}, { agreed: { status: 'running' } }).props.status, 'hold');
+// third review nit: a section line that looks like a section marker (escaped or not) stays text
+const marky = { key: '#33', props: { kind: 'enh', title: 'S', status: 'new', sections: {
+  Plan: 'a\n<!-- kotar:sec=Tests -->\n## Tests\nb\n\\<!-- kotar:sec=X -->\n## X', Tests: 't\n<!-- kotar:sec=Y -->\n## Y' } }, links: {} };
+assert.deepStrictEqual(back(toIssue(marky)).props.sections, marky.props.sections);
 
 assert.equal(labelColour('status: done'), '0e8a16');
 assert.equal(labelColour('experiment'), 'c5def5');
