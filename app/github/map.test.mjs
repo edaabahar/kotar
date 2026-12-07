@@ -1,0 +1,75 @@
+// node --experimental-sqlite --no-warnings app/github/map.test.mjs : task <-> issue mapping (pure).
+import assert from 'assert';
+import { toIssue, fromIssue, issueHash, labelColour, overflowComments, overflowOf, isOverflowComment, OVERFLOW, BODY_MAX, oldKey } from './map.mjs';
+
+const back = (i, prev, over) => fromIssue({ ...i, labels: i.labels.map((name) => ({ name })) }, prev, over);
+
+// every field survives task -> issue -> task
+const full = {
+  key: '#12',
+  props: {
+    kind: 'bug', title: 'Price wrong -- again', status: 'stuck', stuck: 'question', priority: 'high', size: 'M', risk: 'high', area: 'Shop',
+    approved: '2026-12-01T10:00:00.000Z (auto)', labels: ['good first issue', 'wontfix'],
+    sections: { Guidance: 'ask first\n', Symptom: 'it shows 0 <!-- not a comment end -->', Plan: 'Fix it.\n\n## Steps inside a plan\n1. a', 'Kök neden': 'tahmin', Time: '' },
+    files: 'x', needs: ['gpu'], exclusive: true, model: 'opus', short: 'Intent: x', budget: 3, waiting: 'plan', started: '2026-12-02', session: 'local_1',
+    branch: 'claude/bug', retries: 1, nudges: 2, created: '2026-11-30T00:00:00Z', origin: 'mac', alias: ['BUG-084'], lastReason: 'a--b-->c', blockedBy: ['old'],
+    claim: { session: 'local_9', role: 'developer', since: 'x' },
+  },
+  links: { touches: ['ui/shop.gd', 'a:b.gd'], blocked_by: ['#3'], relates: ['#4', '#5'], grouped_with: ['#6'] },
+};
+const issue = toIssue(full);
+assert.equal(issue.title, 'Price wrong -- again');
+assert.equal(issue.state, 'open');
+assert.deepEqual(issue.labels, ['area: Shop', 'bug', 'good first issue', 'plan: approved', 'priority: high', 'risk: high', 'size: M', 'status: stuck', 'stuck: question', 'wontfix']);
+assert.match(issue.body, /^## Symptom\n/); // fixed order: Symptom before Plan before Guidance, then the task's own
+assert.ok(issue.body.indexOf('## Plan') < issue.body.indexOf('## Guidance') && issue.body.indexOf('## Time') < issue.body.indexOf('## Kök neden'));
+assert.match(issue.body, /<!-- kotar:key=BUG-084 -->/);
+assert.equal(issue.body.match(/-->/g).length, 3); // the marker, the hidden block, and the one in Symptom's own text
+assert.doesNotMatch(issue.body.slice(issue.body.indexOf('<!-- kotar {') + 11, -4), /--/); // no `--` inside the hidden JSON
+const rt = back(issue);
+const { claim, ...want } = full.props;
+assert.deepStrictEqual(rt.props, want); // claims stay local
+assert.deepStrictEqual(rt.links, { touches: ['a:b.gd', 'ui/shop.gd'], blocked_by: ['#3'], relates: ['#4', '#5'], grouped_with: ['#6'] });
+assert.equal(issueHash(toIssue({ ...full, props: rt.props, links: rt.links })), issueHash(issue));
+
+// done closes; a subtask keeps sub and parent; a pre-move key is the marker
+const done = toIssue({ key: 'ENH-007.1', props: { kind: 'enh', sub: 'fix', parent: 'ENH-007', title: 'Fix', status: 'done', priority: 'low', area: '', sections: {} }, links: {} });
+assert.equal(done.state, 'closed');
+assert.equal(done.state_reason, 'completed');
+assert.deepEqual(done.labels, ['enhancement', 'priority: low', 'status: done']);
+assert.match(done.body, /kotar:key=ENH-007\.1/);
+assert.deepStrictEqual(back(done).props, { kind: 'enh', sub: 'fix', parent: 'ENH-007', title: 'Fix', status: 'done', priority: 'low', sections: {} });
+assert.equal(oldKey({ key: '#5', props: {} }), null);
+assert.equal(oldKey({ key: '#5', props: { alias: ['BUG-001', 'BUG-084'] } }), 'BUG-084');
+
+// GitHub edits: labels, closed, reopened, CRLF bodies, unknown labels kept
+const base = { key: '#2', props: { kind: 'enh', title: 'T', status: 'running', priority: 'medium', area: 'UI', sections: { Request: 'r', Plan: 'p' }, approved: 'x' }, links: {} };
+const i2 = toIssue(base);
+const edited = fromIssue({ ...i2, body: i2.body.replace(/\n/g, '\r\n').replace('## Plan\r\np', '## Plan\r\np2'), labels: ['enhancement', 'status: running', 'priority: urgent', 'area: UI', 'design'] });
+assert.equal(edited.props.priority, 'urgent');
+assert.equal(edited.props.sections.Plan, 'p2');
+assert.equal(edited.props.approved, undefined); // label removed: approval gone
+assert.deepEqual(edited.props.labels, ['design']);
+assert.equal(fromIssue({ ...i2, state: 'closed' }).props.status, 'done');
+const reopened = fromIssue({ ...toIssue({ ...base, props: { ...base.props, status: 'done' } }), state: 'open' });
+assert.deepEqual([reopened.props.status, reopened.props.stuck], ['stuck', 'user']);
+
+// an issue a person made on GitHub: no hidden block, text before a heading is the Request
+const web = fromIssue({ title: 'Dogs bark', body: 'They bark at night.\r\n\r\n## Guidance\r\nnot urgent\r\n', labels: [{ name: 'bug' }], state: 'open', created_at: '2026-12-07T09:00:00Z' });
+assert.deepStrictEqual(web.props, { kind: 'bug', title: 'Dogs bark', status: 'new', sections: { Request: 'They bark at night.', Guidance: 'not urgent' }, created: '2026-12-07T09:00:00Z', origin: 'github' });
+
+// a body past GitHub's limit: the longest section goes to overflow comments and comes back
+const huge = { key: '#9', props: { kind: 'enh', title: 'Big', status: 'done', sections: { Request: 'small', Plan: 'x'.repeat(150_000) } }, links: {} };
+const hi = toIssue(huge);
+assert.ok(hi.body.length < BODY_MAX);
+assert.match(hi.body, new RegExp(`## Plan\\n${OVERFLOW}`));
+const cs = overflowComments(hi.overflow);
+assert.equal(cs.length, 3);
+assert.ok(cs.every((c) => c.length < BODY_MAX && isOverflowComment(c)));
+assert.equal(isOverflowComment('a user comment'), false);
+assert.deepStrictEqual(back(hi, null, overflowOf(cs.map((body) => ({ body })))).props, huge.props);
+
+assert.equal(labelColour('status: done'), '0e8a16');
+assert.equal(labelColour('experiment'), 'c5def5');
+assert.equal(labelColour('wontfix'), null);
+console.log('map ok');

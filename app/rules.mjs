@@ -41,7 +41,7 @@ export const retryBudget = (fixCount, limit = 2) => ({ ok: fixCount < limit, ret
 
 const PRIO = { urgent: 0, high: 1, medium: 2, low: 3 };
 const KIND = { bug: 0, enh: 1, exp: 2 };
-const num = (key) => Number(key.split('-')[1]) || 0;
+const num = (key) => Number(key.startsWith('#') ? key.slice(1) : key.split('-')[1]) || 0; // BUG-012, or #12 on a Store: github board
 
 // Board order: priority, then bugs before enhancements before experiments, then the lowest number.
 export const byBoardOrder = (a, b) =>

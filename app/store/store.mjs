@@ -195,6 +195,14 @@ export function openStore(file = defaultDbPath(), { host = os.hostname() } = {})
     lastHeartbeat: (project, session) => q.lastBeat.get(project, session)?.at ?? null,
     lastSeq: () => db.prepare('SELECT COALESCE(MAX(seq), 0) s FROM events').get().s,
 
+    // Machine-local bookkeeping that is not board state (no event): sync cursors, GitHub maps and hashes.
+    meta: {
+      get: (k) => db.prepare('SELECT v FROM meta WHERE k = ?').get(k)?.v,
+      set: (k, v) => { db.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run(k, String(v)); },
+      del: (k) => { db.prepare('DELETE FROM meta WHERE k = ?').run(k); },
+      list: (prefix) => db.prepare('SELECT k, v FROM meta WHERE substr(k, 1, ?) = ? ORDER BY k').all(prefix.length, prefix),
+    },
+
     eventsSince: (seq = 0, limit = 1000) => q.since.all(seq, limit).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
 
     // The whole project as plain data: the repo export and the sync format.

@@ -8,6 +8,7 @@ import { mergeState } from './git.mjs';
 import { spans, show, now as timeNow, report, summary } from '../skills/kotar/scripts/timelog.mjs';
 import { verdict } from '../skills/kotar/scripts/principles.mjs';
 import { facts } from '../skills/kotar/scripts/review.mjs';
+import { githubStore } from './github/store.mjs';
 
 const PREFIX = { bug: 'BUG', enh: 'ENH', exp: 'EXP' };
 const now = () => new Date().toISOString();
@@ -27,7 +28,9 @@ export function gitKeyMax(root) {
   return out;
 }
 
-export function boardService(store) {
+// `github`: options for a `Store: github` project's GitHub side (app/github/store.mjs: client, clock, staleMs);
+// projects on vault or db never touch it.
+export function boardService(store, { github } = {}) {
   const tid = (project, key) => nodeId(project, 'task', key);
   const keyOf = (id) => id.split(':').slice(2).join(':');
 
@@ -74,6 +77,15 @@ export function boardService(store) {
     return `${prefix}-${String(max + 1).padStart(3, '0')}`;
   };
 
+  // Store: github: create the issue, write the node under its #N key (`write(key)` returns the node id), then push
+  // its links. A refused push is kept for the daemon's retry; the task exists either way.
+  const onGitHub = async (project, props, links, write) => {
+    const { key, made } = await gh.create(project, props, links);
+    const id = store.tx(() => write(key));
+    await gh.created(project, key, made).catch(() => {});
+    return brief(store.getNode(id));
+  };
+
   const svc = {
     // A project by id, or the one whose root holds `cwd` (a worktree under <root>/.claude/worktrees counts).
     resolveProject(idOrCwd) {
@@ -117,6 +129,17 @@ export function boardService(store) {
       if (!PREFIX[kind]) throw new Error(`kind must be bug, enh or exp`);
       area ??= '';
       priority ??= 'medium';
+      if (gh.on(project)) {
+        // Store: github: the issue first (its number is the key), then the local node
+        const props = { kind, title, status: 'new', priority, area, sections, created: now(), origin: store.host };
+        return onGitHub(project, props, { touches: files, blocked_by: blockedBy }, (key) => {
+          const n = store.putNode({ project, kind: 'task', key, props }, { actor });
+          if (area) store.link(n.id, nodeId(project, 'area', area), 'in_area', { actor });
+          svc.setFiles(project, key, files, actor);
+          store.setLinks(n.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
+          return n.id;
+        });
+      }
       return store.tx(() => {
         const key = nextKey(project, PREFIX[kind]);
         const n = store.putNode({ project, kind: 'task', key, props: { kind, title, status: 'new', priority, area, sections, created: now(), origin: store.host } }, { actor });
@@ -144,17 +167,21 @@ export function boardService(store) {
             return { key: pkey, status: 'stuck', stuck: 'retries', tried };
           }
         }
-        const n = Math.max(0, ...children.map((c) => Number(c.key.slice(pkey.length + 1)) || 0)) + 1;
-        const key = `${pkey}.${n}`;
         const props = { kind: p.props.kind, sub, parent: pkey, title, status: 'new', priority: priority ?? p.props.priority ?? 'medium',
           area: area ?? p.props.area ?? '', sections, created: now(), origin: store.host };
-        const c = store.putNode({ project, kind: 'task', key, props }, { actor });
-        store.link(c.id, p.id, 'subtask_of', { actor });
-        if (props.area) store.link(c.id, nodeId(project, 'area', props.area), 'in_area', { actor });
-        svc.setFiles(project, key, files, actor);
-        store.setLinks(c.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
-        if (sub === 'fix') store.patchNode(p.id, { retries: children.filter((x) => x.props.sub === 'fix').length + 1 }, { actor });
-        return brief(store.getNode(c.id));
+        const write = (key) => {
+          const c = store.putNode({ project, kind: 'task', key, props }, { actor });
+          store.link(c.id, p.id, 'subtask_of', { actor });
+          if (props.area) store.link(c.id, nodeId(project, 'area', props.area), 'in_area', { actor });
+          svc.setFiles(project, key, files, actor);
+          store.setLinks(c.id, 'blocked_by', blockedBy.map((k) => tid(project, k)), { actor });
+          if (sub === 'fix') store.patchNode(p.id, { retries: children.filter((x) => x.props.sub === 'fix').length + 1 }, { actor });
+          return c.id;
+        };
+        // Store: github: a subtask is its own issue (#N) and a sub-issue of the parent's
+        if (gh.on(project)) return onGitHub(project, props, { touches: files, blocked_by: blockedBy }, write);
+        const n = Math.max(0, ...children.map((c) => Number(c.key.slice(pkey.length + 1)) || 0)) + 1;
+        return brief(store.getNode(write(`${pkey}.${n}`)));
       });
     },
 
@@ -438,5 +465,7 @@ export function boardService(store) {
       return { ok: true };
     },
   };
+  const gh = githubStore(store, svc, github);
+  svc.github = gh;
   return svc;
 }
