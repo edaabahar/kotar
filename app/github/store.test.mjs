@@ -47,7 +47,7 @@ b.planSet('g', '#1', { plan: 'Fix format()', tests: 'Run: x' });
 b.planApprove('g', '#1');
 assert.deepEqual(gh.dirty('g'), ['#1']);
 let r = await gh.push('g');
-assert.deepEqual(r, { pushed: ['#1'], failed: [] });
+assert.deepEqual([r.pushed, r.failed, r.conflicts], [['#1'], [], []]);
 assert.ok(label('#1').includes('plan: approved'));
 assert.match(issue('#1').body, /## Plan\nFix format\(\)/);
 b.transition('g', '#3', 'planning');
@@ -167,6 +167,18 @@ r = await gh.push('g');
 assert.deepEqual(r.failed, []);
 assert.match(issue('#6').body, /"blocked_by":\["#2"\]/);
 assert.equal(gh.status('g').dependencies, 'hidden block only');
+
+// review 9: a push reads the issue first: a change made on GitHub since the last pull goes through the conflict
+// path (GitHub's title stays, the local status comes back), not under a blind PATCH
+b.transition('g', '#6', 'planning'); // here
+fake.userEdit(6, { title: 'Cat hotel (renamed on GitHub)' }); // there, no pull in between
+r = await gh.push('g');
+assert.deepEqual(r.conflicts, ['#6']);
+assert.equal(issue('#6').title, 'Cat hotel (renamed on GitHub)');
+assert.ok(label('#6').includes('status: planning'));
+assert.equal(task('#6').props.title, 'Cat hotel (renamed on GitHub)');
+// nit: an issue's key is its number
+assert.throws(() => b.renameTask('g', '#6', '#99'), /cannot change/);
 
 // board order sorts #N keys by number
 assert.deepEqual(b.board('g', { all: true }).filter((t) => t.priority === 'medium').map((t) => t.key), ['#2', '#6']);

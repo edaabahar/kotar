@@ -201,6 +201,7 @@ export function boardService(store, { github } = {}) {
     // events stay on the old id.
     renameTask(project, from, to, { actor = 'kotar', reason = '' } = {}) {
       if (from === to) return brief(task(project, from));
+      if (/^#\d+$/.test(from) && gh.on(project)) throw new Error(`${from} is GitHub issue ${from}: its key is its number and cannot change`);
       return store.tx(() => {
         const n = task(project, from);
         if (store.getNode(tid(project, to))) throw new Error(`${to} already exists in ${project}`);
@@ -330,9 +331,14 @@ export function boardService(store, { github } = {}) {
       store.record(project, n.id, 'time.mark', { phase, at: now() }, { actor });
       return { key, phase };
     },
-    // Time: the time.mark events in timelog.mjs's shape, so its now / show / report work unchanged.
-    marks: (project) => store.eventsOf(project, 'time.mark').filter((e) => e.node)
-      .map((e) => ({ at: e.patch.at ?? e.at, id: keyOf(e.node), phase: e.patch.phase })),
+    // Time: the time.mark events in timelog.mjs's shape, so its now / show / report work unchanged. A mark made
+    // under an old key counts for the task's key now (task.rename events, chained: BUG-001 -> BUG-004 -> #12).
+    marks: (project) => {
+      const moved = new Map(store.eventsOf(project, 'task.rename').map((e) => [e.patch.from, e.patch.to]));
+      const now = (k) => { for (let i = 0; i < 20 && moved.has(k); i++) k = moved.get(k); return k; };
+      return store.eventsOf(project, 'time.mark').filter((e) => e.node)
+        .map((e) => ({ at: e.patch.at ?? e.at, id: now(keyOf(e.node)), phase: e.patch.phase }));
+    },
     timeNow: (project) => timeNow(svc.marks(project)) || 'No open notes.',
     timeShow: (project, key) => show(spans(svc.marks(project)), key),
     timeReport: (project) => report(spans(svc.marks(project))),

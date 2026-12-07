@@ -15,7 +15,7 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   const proj = (a) => board.resolveProject(a.project ?? cwd);
   // Store: github: these reads pull first when the last pull is stale; these writes push right after.
   const PULL_FIRST = new Set(['board', 'task_get', 'startable']);
-  const PUSH_AFTER = new Set(['task_rename', 'task_update', 'task_transition', 'plan_set', 'plan_approve', 'kg_close']);
+  const PUSH_AFTER = new Set(['task_create', 'task_rename', 'task_update', 'task_transition', 'plan_set', 'plan_approve', 'kg_close']);
   const gh = board.github;
   // The orchestrator's watch inside its own turn: wake-worthy events after `since` (now when omitted), or none at
   // the timeout. Reads the store, so it works with or without the daemon (alerts only come from the daemon).

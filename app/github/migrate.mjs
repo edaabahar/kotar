@@ -15,9 +15,7 @@ import { fileURLToPath } from 'url';
 import { openStore, nodeId } from '../store/store.mjs';
 import { boardService } from '../board.mjs';
 import { ghClient } from './gh.mjs';
-import { toIssue, isIssueKey, LINK_KINDS } from './map.mjs';
-
-const MARK_RE = /<!-- kotar:key=([^ ]+) -->/;
+import { toIssue, isIssueKey, LINK_KINDS, markerOf } from './map.mjs';
 // Key order: prefix, then number, a subtask after its parent (BUG-002 < BUG-002.1 < BUG-010).
 const parts = (k) => { const m = k.match(/^([A-Z]+)-(\d+)(?:\.(\d+))?$/); return m ? [m[1], Number(m[2]), Number(m[3] ?? 0)] : [k, 0, 0]; };
 export const byKey = (a, b) => { const x = parts(a); const y = parts(b); return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1] || x[2] - y[2]; };
@@ -69,9 +67,9 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
   const unmapped = pending.filter((n) => !store.meta.get(mapKey(n.key)));
   if (unmapped.length) {
     for (const i of await client.paginate(`repos/${repo}/issues?state=all&per_page=100`)) {
-      const m = String(i.body ?? '').match(MARK_RE);
-      if (!i.pull_request && m && !store.meta.get(mapKey(m[1]))) {
-        store.meta.set(mapKey(m[1]), i.number);
+      const m = markerOf(i.body);
+      if (!i.pull_request && m && !store.meta.get(mapKey(m))) {
+        store.meta.set(mapKey(m), i.number);
         store.meta.set(`gh:id:${project}:${i.number}`, i.id);
         summary.resumed++;
       }
@@ -110,6 +108,11 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
   const pushed = await gs.push(project);
   summary.pushed = pushed.pushed.length;
   summary.failed = pushed.failed;
+  // a task GitHub still holds in its pre-move form must not become the board: no switch until every push went up
+  if (pushed.failed.length) {
+    out(`${pushed.failed.length} pushes failed (${pushed.failed[0].key}: ${pushed.failed[0].error}); the board stays on its old store. Run again.`);
+    return { ...summary, done: false };
+  }
   // the project now reads its board from GitHub
   if (p.root && fs.existsSync(p.root)) {
     const f = path.join(p.root, '.claude', 'kotar.md');
@@ -128,31 +131,59 @@ export async function migrate(store, project, { repo, dryRun = false, limit = In
     }
   }
   store.putProject({ ...store.project(project), config: { ...store.project(project).config, store: 'github', github: repo } });
-  out(`done: ${summary.created} created this run, ${summary.renamed} renamed to #N, ${summary.pushed} pushed${pushed.failed.length ? `, ${pushed.failed.length} push failures (run again)` : ''}`);
+  out(`done: ${summary.created} created this run, ${summary.renamed} renamed to #N, ${summary.pushed} pushed`);
   return { ...summary, done: true };
 }
 
+// The command line: <project> and known flags only (a typo or a bad --limit runs nothing).
+export function parseArgs(argv) {
+  const out = { project: null, repo: undefined, db: undefined, dryRun: false, limit: Infinity, now: null };
+  const VALUE = ['--repo', '--limit', '--db'];
+  const FLAG = ['--dry-run', '--status', '--pull', '--push'];
+  for (let i = 0; i < argv.length; i++) {
+    let a = argv[i];
+    let v;
+    if (a.startsWith('--') && a.includes('=')) [a, v] = [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)];
+    if (VALUE.includes(a)) {
+      v ??= argv[++i];
+      if (v === undefined || v.startsWith('--')) throw new Error(`${a} needs a value`);
+      if (a === '--limit') {
+        if (!/^\d+$/.test(v)) throw new Error(`--limit must be a whole number, not "${v}"`);
+        out.limit = Number(v);
+      } else out[a.slice(2)] = v;
+    } else if (FLAG.includes(a)) {
+      if (v !== undefined) throw new Error(`${a} takes no value`);
+      if (a === '--dry-run') out.dryRun = true;
+      else if (out.now) throw new Error('one of --status, --pull, --push');
+      else out.now = a.slice(2);
+    } else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
+    else if (out.project) throw new Error(`one project, not "${out.project}" and "${a}"`);
+    else out.project = a;
+  }
+  if (!out.project) throw new Error('a project is needed');
+  if (out.repo && !/^[\w.-]+\/[\w.-]+$/.test(out.repo)) throw new Error(`--repo must be owner/repo, not "${out.repo}"`);
+  if (out.now && (out.dryRun || out.limit !== Infinity)) throw new Error(`--${out.now} goes alone`);
+  return out;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  const opt = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
-  const project = args.find((a, i) => !a.startsWith('--') && !['--repo', '--limit', '--db'].includes(args[i - 1]));
-  if (!project) {
-    console.error('usage: migrate.mjs <project> [--repo owner/repo] [--dry-run] [--limit N] [--db file]');
+  let o;
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) {
+    console.error(`${e.message}\nusage: migrate.mjs <project> [--repo owner/repo] [--dry-run] [--limit N] [--db file] | <project> --status|--pull|--push`);
     process.exit(2);
   }
-  const dryRun = args.includes('--dry-run');
-  const store = openStore(opt('--db'));
-  const now = ['--status', '--pull', '--push'].find((f) => args.includes(f));
-  if (now) {
+  const store = openStore(o.db);
+  if (o.now) {
     const gs = boardService(store, { github: { log: (m) => console.error(m) } }).github;
-    if (now !== '--status' && !gs.on(project)) {
-      console.error(`${project} is not on Store: github (.claude/kotar.md)`);
+    if (o.now !== 'status' && !gs.on(o.project)) {
+      console.error(`${o.project} is not on Store: github (.claude/kotar.md)`);
       process.exit(1);
     }
-    console.log(JSON.stringify(now === '--status' ? gs.status(project) : now === '--pull' ? await gs.pull(project) : await gs.push(project), null, 1));
+    console.log(JSON.stringify(o.now === 'status' ? gs.status(o.project) : o.now === 'pull' ? await gs.pull(o.project) : await gs.push(o.project), null, 1));
     process.exit(0);
   }
-  const client = dryRun ? undefined : ghClient({ log: (m) => console.log(m) });
-  const r = await migrate(store, project, { repo: opt('--repo'), dryRun, limit: opt('--limit') ? Number(opt('--limit')) : Infinity, client });
-  if (!dryRun) console.log(JSON.stringify(r));
+  const client = o.dryRun ? undefined : ghClient({ log: (m) => console.log(m) });
+  const r = await migrate(store, o.project, { repo: o.repo, dryRun: o.dryRun, limit: o.limit, client });
+  if (!o.dryRun) console.log(JSON.stringify(r));
+  if (!o.dryRun && !r.done) process.exitCode = 3;
 }

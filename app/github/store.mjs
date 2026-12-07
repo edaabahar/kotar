@@ -16,7 +16,7 @@ import { execFileSync } from 'child_process';
 import { nodeId } from '../store/store.mjs';
 import { transitionError } from '../rules.mjs';
 import { ghClient, GhError } from './gh.mjs';
-import { toIssue, fromIssue, issueHash, isIssueKey, numOf, labelColour, LINK_KINDS, overflowComments, overflowOf, isOverflowComment, OVERFLOW } from './map.mjs';
+import { toIssue, fromIssue, issueHash, isIssueKey, numOf, labelColour, LINK_KINDS, overflowComments, overflowOf, isOverflowComment, OVERFLOW, markerOf } from './map.mjs';
 
 // `Store:` and `GitHub:` from a project's .claude/kotar.md (the Board section's lines).
 export function readKotarMd(root) {
@@ -33,7 +33,10 @@ export function repoFromRemote(root) {
 }
 
 const rateLimited = (e) => e instanceof GhError && (e.status === 429 || (e.status === 403 && /rate limit/i.test(e.message)));
-const unsupported = (e) => e instanceof GhError && [403, 404, 410, 422].includes(e.status) && !rateLimited(e);
+// A repo or plan without the endpoint (the whole project falls back to the hidden block); a 422 is about one link
+// (it exists already, or GitHub refuses that pair) and is skipped alone.
+const unsupported = (e) => e instanceof GhError && [404, 410].includes(e.status);
+const oneLink = (e) => e instanceof GhError && e.status === 422;
 
 export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date.now, log = () => {} } = {}) {
   let gh = client ?? null;
@@ -134,37 +137,52 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     const blocked = store.edgesFrom(n.id, 'blocked_by').map((e) => keyOf(e.dst)).filter(isIssueKey).sort();
     if (was.parent === parent && JSON.stringify(was.blocked) === JSON.stringify(blocked)) return false;
     const self = numOf(n.key);
-    if (!meta.get(`gh:nosub:${project}`) && was.parent !== parent) {
-      try {
-        const sid = await idOf(project, repo, self);
-        if (was.parent) await api().send('DELETE', `repos/${repo}/issues/${numOf(was.parent)}/sub_issue`, { sub_issue_id: sid });
-        if (parent) await api().send('POST', `repos/${repo}/issues/${numOf(parent)}/sub_issues`, { sub_issue_id: sid });
-      } catch (e) { if (!unsupported(e)) throw e; meta.set(`gh:nosub:${project}`, e.message); log(`sub-issues refused, kept in the hidden block: ${e.message}`); }
+    // one call per link: 404/410 turn the family off for the project, 422 skips that link, anything else throws
+    const link = async (family, call) => {
+      if (meta.get(`gh:${family}:${project}`)) return;
+      try { await call(); } catch (e) {
+        if (oneLink(e)) return log(`${n.key}: GitHub refused one link (${e.message}); it stays in the hidden block`);
+        if (!unsupported(e)) throw e;
+        meta.set(`gh:${family}:${project}`, e.message);
+        log(`${family === 'nosub' ? 'sub-issues' : 'dependencies'} unavailable, kept in the hidden block: ${e.message}`);
+      }
+    };
+    if (was.parent !== parent) {
+      if (was.parent) await link('nosub', async () => api().send('DELETE', `repos/${repo}/issues/${numOf(was.parent)}/sub_issue`, { sub_issue_id: await idOf(project, repo, self) }));
+      if (parent) await link('nosub', async () => api().send('POST', `repos/${repo}/issues/${numOf(parent)}/sub_issues`, { sub_issue_id: await idOf(project, repo, self) }));
     }
-    if (!meta.get(`gh:nodeps:${project}`)) {
-      try {
-        for (const b of blocked.filter((x) => !was.blocked.includes(x)))
-          await api().send('POST', `repos/${repo}/issues/${self}/dependencies/blocked_by`, { issue_id: await idOf(project, repo, numOf(b)) });
-        for (const b of was.blocked.filter((x) => !blocked.includes(x)))
-          await api().send('DELETE', `repos/${repo}/issues/${self}/dependencies/blocked_by/${await idOf(project, repo, numOf(b))}`);
-      } catch (e) { if (!unsupported(e)) throw e; meta.set(`gh:nodeps:${project}`, e.message); log(`dependencies refused, kept in the hidden block: ${e.message}`); }
-    }
+    for (const b of blocked.filter((x) => !was.blocked.includes(x)))
+      await link('nodeps', async () => api().send('POST', `repos/${repo}/issues/${self}/dependencies/blocked_by`, { issue_id: await idOf(project, repo, numOf(b)) }));
+    for (const b of was.blocked.filter((x) => !blocked.includes(x)))
+      await link('nodeps', async () => api().send('DELETE', `repos/${repo}/issues/${self}/dependencies/blocked_by/${await idOf(project, repo, numOf(b))}`));
     setJ(k, { parent, blocked });
     return true;
   }
 
-  // One task to GitHub: title, body, labels and state in one PATCH when they changed, then links.
-  async function pushTask(project, repo, n) {
-    const issue = canonical(n);
-    const h = issueHash(issue);
-    const syn = synced(project, n.key);
+  // One task to GitHub: title, body, labels and state in one PATCH when they changed, then links. The issue is read
+  // first: changed on GitHub since the last agreement, it goes through the pull's conflict path before the PATCH.
+  async function pushTask(project, repo, n, out) {
+    let issue = canonical(n);
+    let h = issueHash(issue);
+    let syn = synced(project, n.key);
     let changed = false;
+    if (syn?.h !== h && syn?.r) {
+      const remote = await api().get(`repos/${repo}/issues/${numOf(n.key)}`);
+      if (rawHash(remote) !== syn.r) {
+        await applyIssue(project, repo, remote, out);
+        n = store.getNode(n.id);
+        issue = canonical(n);
+        h = issueHash(issue);
+        syn = synced(project, n.key);
+      }
+    }
     if (syn?.h !== h) {
       await ensureLabels(repo, issue.labels);
       const r = await api().send('PATCH', `repos/${repo}/issues/${numOf(n.key)}`,
         { title: issue.title, body: issue.body, labels: issue.labels, state: issue.state, ...(issue.state_reason && { state_reason: issue.state_reason }) });
       if (issue.overflow || meta.get(`gh:over:${project}:${n.key}`)) await pushOverflow(project, repo, n.key, issue.overflow);
       setJ(`gh:sync:${project}:${n.key}`, { h, status: n.props.status, r: rawHash(r) });
+      if (r?.updated_at) meta.set(`gh:upd:${project}:${r.number}`, r.updated_at); // our own change: no comment fetch for it
       if (r?.id) meta.set(`gh:id:${project}:${r.number}`, r.id);
       changed = true;
     }
@@ -185,34 +203,53 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     const num = issue.number;
     const key = `#${num}`;
     meta.set(`gh:id:${project}:${num}`, issue.id);
-    const cur = store.getNode(tid(project, key));
+    let cur = store.getNode(tid(project, key));
+    // A machine that still has the board under its old keys: the task named by the issue's marker or aliases takes
+    // its #N key (aliases kept), and GitHub's version is applied to it, so no task exists twice.
+    let adopted = false;
+    if (!cur) {
+      const olds = new Set([markerOf(issue.body), ...(fromIssue(issue).props.alias ?? [])].filter((k) => k && !isIssueKey(k)));
+      const old = olds.size ? store.nodes(project, 'task').find((t) => !isIssueKey(t.key) && [t.key, ...(t.props.alias ?? [])].some((k) => olds.has(k))) : null;
+      if (old) {
+        svc.renameTask(project, old.key, key, { actor: 'github', reason: `on GitHub as ${key}` });
+        cur = store.getNode(tid(project, key));
+        adopted = true;
+      }
+    }
     const syn = synced(project, key);
-    const rawChanged = !cur || rawHash(issue) !== syn?.r;
-    // comments: new ones (not kotar's overflow parts) go to Guidance; overflow parts fill placeholder sections
+    // Never agreed with GitHub (moved here but its push failed): what is here is newer; the push writes it.
+    if (cur && !syn && !adopted) return;
+    const rawChanged = !cur || adopted || rawHash(issue) !== syn?.r;
+    // comments, fetched when the issue changed on GitHub (updated_at not our own push's) or its count moved: new ones
+    // (by id, not kotar's overflow parts, not already in Guidance) go to Guidance; overflow parts fill placeholders
     let fresh = [];
     let overflow = {};
     const ccount = Number(meta.get(`gh:cc:${project}:${num}`) ?? 0);
     const needOverflow = rawChanged && String(issue.body ?? '').includes(OVERFLOW);
-    if ((issue.comments ?? 0) !== ccount || needOverflow) {
+    const touched = issue.updated_at && issue.updated_at !== meta.get(`gh:upd:${project}:${num}`);
+    if ((issue.comments ?? 0) !== ccount || needOverflow || (touched && (issue.comments ?? 0) > 0)) {
       const all = await api().paginate(`repos/${repo}/issues/${num}/comments?per_page=100`);
       const last = Number(meta.get(`gh:clast:${project}:${num}`) ?? 0);
       overflow = overflowOf(all.filter((c) => isOverflowComment(c.body)));
-      fresh = all.filter((c) => !isOverflowComment(c.body) && c.id > last);
+      // a first sight of the issue (fill, adoption) only records the cursor: its body already carries what other
+      // machines added to Guidance
+      if (cur && !adopted && !out.fill) fresh = all.filter((c) => !isOverflowComment(c.body) && c.id > last);
       meta.set(`gh:cc:${project}:${num}`, issue.comments ?? all.length);
       if (all.length) meta.set(`gh:clast:${project}:${num}`, Math.max(last, ...all.map((c) => c.id)));
     }
+    if (issue.updated_at) meta.set(`gh:upd:${project}:${num}`, issue.updated_at);
     if (!rawChanged && !fresh.length) return;
     const actor = out.fill ? 'github:fill' : 'github'; // the first fill of a machine's db wakes nobody
     store.tx(() => {
       if (rawChanged) {
-        const parsed = fromIssue(issue, cur?.props ?? null, overflow);
+        const parsed = fromIssue(issue, cur?.props ?? null, overflow, { agreed: syn ? { status: syn.status } : null });
         const props = { ...parsed.props, ...(cur?.props.claim && { claim: cur.props.claim }) };
         // agreed: what GitHub holds. A task that differs from it (a local status put back below, or an issue not in
         // kotar's form, e.g. made on the web without a status label) is dirty, and the next push writes kotar's form.
         const agreed = issueHash({ title: issue.title, body: issue.body, labels: issue.labels, state: issue.state,
           overflow: toIssue({ key, props: structuredClone(props), links: parsed.links }).overflow });
         const theirs = props.status;
-        if (cur && syn && issueHash(canonical(cur)) !== syn.h) {
+        if (cur && syn && !adopted && issueHash(canonical(cur)) !== syn.h) {
           // changed on both sides
           const mine = cur.props.status;
           if (mine !== syn.status && mine !== theirs) {
@@ -236,14 +273,18 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
         store.setLinks(n.id, 'subtask_of', props.parent ? [tid(project, props.parent)] : [], { actor });
         store.setLinks(n.id, 'in_area', props.area ? [nodeId(project, 'area', props.area)] : [], { actor });
         setJ(`gh:sync:${project}:${key}`, { h: agreed, status: theirs, r: rawHash(issue) });
-        out[cur ? 'applied' : 'created'].push(key);
+        // links as GitHub holds them (the hidden block is written with them), so a fill does not re-send them
+        if (!getJ(`gh:links:${project}:${key}`)) setJ(`gh:links:${project}:${key}`,
+          { parent: isIssueKey(props.parent ?? '') ? props.parent : null, blocked: parsed.links.blocked_by.filter(isIssueKey).sort() });
+        out[cur && !adopted ? 'applied' : 'created'].push(key);
       }
       if (fresh.length) {
         const n = store.getNode(tid(project, key));
         const g = n.props.sections?.Guidance ?? '';
-        const lines = fresh.map((c) => `${c.user?.login ?? 'someone'} ${String(c.created_at).slice(0, 10)}: ${String(c.body).trim()}`);
+        const lines = fresh.map((c) => `${c.user?.login ?? 'someone'} ${String(c.created_at).slice(0, 10)}: ${String(c.body).trim()}`)
+          .filter((l) => !g.split('\n').includes(l)); // another machine already put it in the body
         store.patchNode(n.id, { sections: { ...(n.props.sections ?? {}), Guidance: [g, ...lines].filter(Boolean).join('\n') } }, { actor });
-        out.comments += fresh.length;
+        out.comments += lines.length;
       }
     });
   }
@@ -277,12 +318,12 @@ export function githubStore(store, svc, { client, staleMs = 60_000, clock = Date
     push(project, { keys } = {}) {
       return serial(project, async () => {
         const repo = repoOrThrow(project);
-        const out = { pushed: [], failed: [] };
+        const out = { pushed: [], failed: [], conflicts: [], applied: [], created: [], comments: 0 };
         const want = keys ? new Set(keys) : null;
         for (const n of tasks(project)) {
           if (want && !want.has(n.key)) continue;
           try {
-            if (await pushTask(project, repo, n)) out.pushed.push(n.key);
+            if (await pushTask(project, repo, n, out)) out.pushed.push(n.key);
             meta.del(`gh:fail:${project}:${n.key}`);
           } catch (e) {
             meta.set(`gh:fail:${project}:${n.key}`, `${iso()} ${e.message}`);

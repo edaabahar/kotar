@@ -1,6 +1,9 @@
 // node --experimental-sqlite --no-warnings app/github/gh.test.mjs : the gh client on the fake (no network).
 import assert from 'assert';
-import { ghClient, parseInclude, GhError } from './gh.mjs';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { ghClient, ghCli, parseInclude, GhError } from './gh.mjs';
 import { fakeGitHub } from './fake.mjs';
 
 // `gh api --include` output
@@ -72,5 +75,27 @@ const setup = (opts = {}) => {
   const all = await gh.paginate('repos/o/r/issues?state=all&per_page=100');
   assert.equal(all.length, 230);
   assert.equal(fake.calls.filter((c) => c.method === 'GET').length, 3);
+}
+// nit: a 200 that is not a list is an error, not an empty page
+{
+  const { gh } = setup();
+  await assert.rejects(gh.paginate('repos/o/r'), /expected a list/);
+}
+// review 8: gh exits before reading a large body (EPIPE): the request answers, nothing is thrown at the process
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kotar-gh-'));
+  const bin = path.join(dir, 'gh');
+  fs.writeFileSync(bin, '#!/bin/sh\nprintf "HTTP/2.0 201 Created\\r\\n\\r\\n{\\"number\\": 7}"\nexit 0\n', { mode: 0o755 });
+  let uncaught = null;
+  const onErr = (e) => { uncaught = e; };
+  process.on('uncaughtException', onErr);
+  const r = await ghCli({ bin })('POST', 'repos/o/r/issues', { title: 't', body: 'x'.repeat(4 << 20) });
+  await new Promise((res) => setTimeout(res, 50));
+  process.off('uncaughtException', onErr);
+  assert.deepEqual([r.status, r.data.number, uncaught], [201, 7, null]);
+  const bad = path.join(dir, 'gh-bad');
+  fs.writeFileSync(bad, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await assert.rejects(ghCli({ bin: bad })('POST', 'repos/o/r/issues', { body: 'x'.repeat(1 << 20) }), /no response|gh POST/);
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 console.log('gh ok');

@@ -1,6 +1,6 @@
 // node --experimental-sqlite --no-warnings app/github/map.test.mjs : task <-> issue mapping (pure).
 import assert from 'assert';
-import { toIssue, fromIssue, issueHash, labelColour, overflowComments, overflowOf, isOverflowComment, OVERFLOW, BODY_MAX, oldKey } from './map.mjs';
+import { toIssue, fromIssue, issueHash, labelColour, overflowComments, overflowOf, isOverflowComment, OVERFLOW, BODY_MAX, oldKey, markerOf } from './map.mjs';
 
 const back = (i, prev, over) => fromIssue({ ...i, labels: i.labels.map((name) => ({ name })) }, prev, over);
 
@@ -68,6 +68,23 @@ assert.equal(cs.length, 3);
 assert.ok(cs.every((c) => c.length < BODY_MAX && isOverflowComment(c)));
 assert.equal(isOverflowComment('a user comment'), false);
 assert.deepStrictEqual(back(hi, null, overflowOf(cs.map((body) => ({ body })))).props, huge.props);
+
+// review 6: a section quoting a later or earlier heading stays whole
+const quoting = { key: '#20', props: { kind: 'enh', title: 'Q', status: 'new', sections: {
+  Plan: 'Steps:\n## Tests\nnot the Tests section\n## Guidance\nnor this', Tests: 'Run: x\n## Plan\nquoted', Guidance: 'g' } }, links: {} };
+assert.deepStrictEqual(back(toIssue(quoting)).props.sections, quoting.props.sections);
+// ...while a known section added by hand on GitHub still starts one
+const addedOnWeb = toIssue({ key: '#21', props: { kind: 'enh', title: 'W', status: 'new', sections: { Request: 'r' } }, links: {} });
+assert.deepEqual(fromIssue({ ...addedOnWeb, body: addedOnWeb.body.replace('<!-- kotar {', '## Guidance\nadded\n\n<!-- kotar {') }).props.sections, { Request: 'r', Guidance: 'added' });
+
+// nit: the last marker counts (a section may quote another task's)
+const quotes = toIssue({ key: 'BUG-030', props: { kind: 'bug', title: 'M', status: 'new', sections: { Symptom: 'like <!-- kotar:key=BUG-001 --> was' } }, links: {} });
+assert.equal(markerOf(quotes.body), 'BUG-030');
+assert.equal(back(quotes).props.sections.Symptom, 'like <!-- kotar:key=BUG-001 --> was');
+// nit: two labels of one family: the one that is not the agreed value wins
+const two = { ...toIssue(base), labels: ['enhancement', 'status: running', 'status: hold'] };
+assert.equal(fromIssue(two, null, {}, { agreed: { status: 'running' } }).props.status, 'hold');
+assert.equal(fromIssue({ ...two, labels: ['enhancement', 'status: hold', 'status: running'] }, null, {}, { agreed: { status: 'running' } }).props.status, 'hold');
 
 assert.equal(labelColour('status: done'), '0e8a16');
 assert.equal(labelColour('experiment'), 'c5def5');

@@ -36,6 +36,7 @@ export function fakeGitHub({ repo = 'o/r', clock = { t: Date.parse('2026-12-07T1
 
   async function transport(method, full, body) {
     calls.push({ method, path: full, body });
+    if (fake.failWhen?.(method, full, body)) return { status: 500, headers: {}, data: { message: 'Server Error' } };
     if (refusals.length) {
       const r = refusals.shift();
       return { status: r.status ?? 403, headers: r.headers ?? {}, data: { message: r.message ?? 'API rate limit exceeded' } };
@@ -98,7 +99,7 @@ export function fakeGitHub({ repo = 'o/r', clock = { t: Date.parse('2026-12-07T1
       subs.set(i.number, set);
       if (method === 'GET') return ok([...set].map((id) => view(byId(id))));
       if (method === 'POST') {
-        if (!byId(body.sub_issue_id)) return err(422, 'Validation Failed');
+        if (!byId(body.sub_issue_id) || set.has(body.sub_issue_id)) return err(422, 'Validation Failed');
         set.add(body.sub_issue_id);
         return ok(view(i), 201);
       }
@@ -112,7 +113,11 @@ export function fakeGitHub({ repo = 'o/r', clock = { t: Date.parse('2026-12-07T1
       const set = deps.get(i.number) ?? new Set();
       deps.set(i.number, set);
       if (method === 'GET') return ok([...set].map((id) => view(byId(id))));
-      if (method === 'POST') { set.add(body.issue_id); return ok(view(i), 201); }
+      if (method === 'POST') {
+        if (set.has(body.issue_id)) return err(422, 'Validation Failed: already a dependency');
+        set.add(body.issue_id);
+        return ok(view(i), 201);
+      }
       if (method === 'DELETE') { set.delete(Number(rest[4])); return ok(view(i)); }
     }
     return err(404, 'Not Found');
@@ -120,6 +125,7 @@ export function fakeGitHub({ repo = 'o/r', clock = { t: Date.parse('2026-12-07T1
 
   const fake = {
     transport, calls, clock, issues, labels,
+    failWhen: null, // (method, path, body) => true makes that request fail with 500
     writes: () => calls.filter((c) => c.method !== 'GET'),
     refuse(n, r = {}) { for (let k = 0; k < n; k++) refusals.push(r); },
     noDeps() { depsOn = false; },

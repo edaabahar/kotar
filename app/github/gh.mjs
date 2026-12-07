@@ -39,6 +39,8 @@ export const ghCli = ({ bin = 'gh' } = {}) => (method, path, body) => new Promis
     if (r.status) return resolve(r);
     reject(new Error(`gh ${method} ${path}: ${err?.message ?? 'no response'}`));
   });
+  // gh may exit before reading a large body (EPIPE): the exit callback above answers, the pipe error must not throw
+  child.stdin.on('error', () => {});
   if (body !== undefined) child.stdin.end(JSON.stringify(body));
 });
 
@@ -87,7 +89,8 @@ export function ghClient({ transport = ghCli(), sleep = realSleep, now = Date.no
       let next = path;
       while (next) {
         const r = await api('GET', next);
-        out.push(...(Array.isArray(r.data) ? r.data : []));
+        if (!Array.isArray(r.data)) throw new GhError('GET', next, r.status, { message: 'expected a list' });
+        out.push(...r.data);
         const link = nextLink(r.headers?.link);
         next = link ? link.replace(/^https:\/\/api\.github\.com\//, '') : null;
       }

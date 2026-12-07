@@ -30,7 +30,9 @@ export function labelColour(name) {
 
 // `<!-- ... -->` ends at the first `--`; JSON has `--` only inside strings, where - reads back the same.
 const hide = (obj) => JSON.stringify(obj).replace(/--/g, '\\u002d\\u002d');
-const MARK_RE = /<!-- kotar:key=([^ ]+) -->/;
+const MARK_RE = /<!-- kotar:key=([^ ]+) -->/g;
+// The old-key marker kotar wrote (the last one: a section's own text may quote another).
+export const markerOf = (body) => [...String(body ?? '').matchAll(MARK_RE)].at(-1)?.[1] ?? null;
 export const OVERFLOW = '<!-- kotar:overflow -->';
 const PART_RE = /^<!-- kotar:section=(.+?) part=(\d+)\/(\d+) -->\n/;
 const PART_MAX = 60000;
@@ -101,16 +103,29 @@ function split(body) {
       text = text.slice(0, at).replace(/\n\n$/, '') + text.slice(end + 4);
     } catch { hidden = null; }
   }
-  const mark = text.match(MARK_RE);
+  const mark = [...text.matchAll(MARK_RE)].at(-1);
   if (mark) text = text.slice(0, mark.index).replace(/\n\n$/, '') + text.slice(mark.index + mark[0].length);
   return { text, hidden, mark: mark?.[1] ?? null };
 }
 
-// Sections from the body: `## <Name>` lines start one (a name kotar wrote, a known one, or, on an issue kotar never
-// wrote, any); text before the first heading is the Request.
+// Sections from the body; text before the first heading is the Request. On an issue kotar wrote, the recorded names
+// (in their order) are found from the end, each the last `## <Name>` line before the next one's, so a section that
+// quotes a later heading (a Plan with a `## Tests` line) stays whole; a known name it did not record (a section added
+// on GitHub) starts one wherever it is. On an issue kotar never wrote, every `## ` line starts one.
 function sectionsOf(text, names, exact) {
-  const want = names ? new Set([...SECTION_ORDER, ...names]) : null;
-  const heads = [...text.matchAll(/^## (.+)$/gm)].filter((m) => !want || want.has(m[1]));
+  const lines = [...text.matchAll(/^## (.+)$/gm)];
+  let heads;
+  if (!names) heads = lines;
+  else {
+    const found = [];
+    let end = Infinity;
+    for (const n of [...names].reverse()) {
+      const m = lines.filter((x) => x[1] === n && x.index < end).at(-1);
+      if (m) { found.push(m); end = m.index; }
+    }
+    const extra = lines.filter((x) => SECTION_ORDER.includes(x[1]) && !names.includes(x[1]));
+    heads = [...found, ...extra].sort((a, b) => a.index - b.index);
+  }
   const out = {};
   const lead = text.slice(0, heads[0]?.index ?? text.length).trim();
   if (lead) out.Request = lead;
@@ -126,20 +141,24 @@ function sectionsOf(text, names, exact) {
 
 // issue (REST shape: labels as [{name}] or names, state) -> {props, links}. `prev` (the local task, if any) fills a
 // label family the issue lacks; the local-only fields are the caller's to keep.
-export function fromIssue(issue, prev = null, overflow = {}) {
+// `agreed` ({status}: what was last agreed with GitHub) picks among two labels of one family the one that changed.
+export function fromIssue(issue, prev = null, overflow = {}, { agreed = null } = {}) {
   const { text, hidden, mark } = split(issue.body);
   const h = hidden ?? {};
   const names = (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
   const props = {};
   for (const [k, v] of Object.entries(h)) if (!['links', 'sec'].includes(k)) props[k] = v;
   const extra = [];
+  const fams = {};
   for (const n of names) {
     if (LABEL_KIND[n]) { props.kind = LABEL_KIND[n]; continue; }
     if (n === APPROVED_LABEL) continue;
     const fam = Object.entries(FAMILIES).find(([, pre]) => n.startsWith(pre));
-    if (fam) props[fam[0]] = n.slice(fam[1].length);
+    if (fam) (fams[fam[0]] ??= []).push(n.slice(fam[1].length));
     else extra.push(n);
   }
+  // two labels of one family (the user added one without removing the old): the one that is not the agreed value
+  for (const [f, vs] of Object.entries(fams)) props[f] = vs.length > 1 ? vs.find((v) => v !== (agreed?.[f] ?? prev?.[f])) ?? vs[0] : vs[0];
   if (extra.length) props.labels = extra.sort();
   props.kind ??= h.kind ?? prev?.kind ?? 'enh';
   props.title = issue.title ?? '';

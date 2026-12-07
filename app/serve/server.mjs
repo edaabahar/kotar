@@ -283,12 +283,20 @@ export function startServer({ store = openStore(), port = 4747, host = '127.0.0.
           ws.send({ type: 'snapshot', seq: seen, projects: board.projects(), derived: store.projects().map((p) => derived.get(p.id)?.d ?? derive(p.id)) });
           for (const e of msg.since ? store.eventsSince(msg.since, 1000) : []) ws.send({ type: 'event', ...e });
         } else if (msg.type === 'cmd') {
-          // a create on a Store: github board waits for its issue number
-          Promise.resolve().then(() => command(msg)).then((result) => {
+          // a create on a Store: github board waits for its issue number; anything that throws is a reject
+          const reject = (e) => ws.send({ type: 'reject', id: msg.id, why: e?.message ?? String(e) });
+          const ack = (result) => {
             ws.send({ type: 'ack', id: msg.id, result });
             tail(); // the change shows at once, not at the next tick
             pushAfter(msg.args?.project);
-          }, (e) => ws.send({ type: 'reject', id: msg.id, why: e.message }));
+          };
+          try {
+            const result = command(msg);
+            if (result && typeof result.then === 'function') result.then(ack, reject).catch(reject);
+            else ack(result);
+          } catch (e) {
+            reject(e);
+          }
         }
       },
       onClose: (ws) => clients.delete(ws),
