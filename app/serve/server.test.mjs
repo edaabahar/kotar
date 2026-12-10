@@ -149,6 +149,21 @@ await post('/api/cmd', { op: 'update', args: { project: 'g', key: '#2', patch: {
 for (let i = 0; i < 100 && !/from the UI/.test(fake.issue(2).body); i++) await new Promise((r) => setTimeout(r, 10));
 assert.match(fake.issue(2).body, /## Guidance\nfrom the UI/);
 
+// board_wait says what it waits on (each task in work and its session's last beat) and never runs past 5 minutes
+store.putProject({ id: 'w', root });
+const wk = b.taskCreate('w', { kind: 'enh', title: 'Watched' }).key;
+b.planSet('w', wk, { plan: 'x' });
+b.planApprove('w', wk);
+b.transition('w', wk, 'running', { fields: { session: 'local_w' } });
+b.heartbeat('w', { session: 'local_w', task: wk, state: 'working', note: 'unit tests' });
+const t0 = Date.now();
+const ww = JSON.parse((await post('/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'board_wait', arguments: { project: 'w', timeout: 1 } } })).result.content[0].text);
+assert.deepEqual(ww.events, []);
+assert.ok(Date.now() - t0 < 3000);
+assert.deepEqual(ww.waiting, [`${wk} running: working 0 min ago (unit tests)`]);
+const tools = (await post('/mcp', { jsonrpc: '2.0', id: 4, method: 'tools/list' })).result.tools;
+assert.match(tools.find((x) => x.name === 'board_wait').inputSchema.properties.timeout.description, /max 300/);
+
 // the dashboard is served
 assert.match(await (await fetch(s.url + '/')).text(), /<title>kotar<\/title>/);
 

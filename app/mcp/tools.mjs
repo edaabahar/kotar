@@ -19,20 +19,31 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
   const gh = board.github;
   // The orchestrator's watch inside its own turn: wake-worthy events after `since` (now when omitted), or none at
   // the timeout. Reads the store, so it works with or without the daemon (alerts only come from the daemon).
+  const WAIT_MAX = 300; // seconds: the watch returns at least every 5 minutes, so the turn never looks hung
+  const WATCHED = ['running', 'merge-pending', 'testing'];
+  // What the watch waits on: each task in work, its session and that session's last sign of life.
+  const waitingOn = (p, now = Date.now()) => board.board(p, { status: WATCHED }).map((t) => {
+    const b = t.session ? store.lastBeat(p, t.session) : null;
+    const min = b ? Math.round((now - Date.parse(b.at)) / 60000) : null;
+    return `${t.key} ${t.status}${b ? `: ${b.state ?? 'beat'} ${min} min ago${b.note ? ` (${String(b.note).slice(0, 80)})` : ''}` : t.session ? ': no heartbeat yet' : ': no session'}`;
+  });
+  // A GitHub pull never holds the watch past its end: offline or slow, the local copy answers.
+  const bounded = (promise, ms) => Promise.race([promise.catch(() => {}), new Promise((r) => setTimeout(r, Math.max(0, ms)).unref?.())]);
   const waitFor = async (a) => {
     const p = proj(a);
     const since = a.since ?? store.lastSeq();
-    const end = Date.now() + Math.min(a.timeout ?? 600, 1800) * 1000;
-    if (gh?.on(p)) await gh.pull(p).catch(() => {}); // GitHub edits since the last pull wake it too
+    const end = Date.now() + Math.min(Math.max(a.timeout ?? WAIT_MAX, 1), WAIT_MAX) * 1000;
+    const result = (seq, events) => ({ seq, events: events.map((e) => ({ seq: e.seq, line: line(e) })), waiting: waitingOn(p) });
+    if (gh?.on(p)) await bounded(gh.pull(p), end - Date.now()); // GitHub edits since the last pull wake it too
     for (;;) {
-      if (gh?.on(p)) await gh.pullIfStale(p);
+      if (gh?.on(p)) await bounded(gh.pullIfStale(p), end - Date.now());
       const all = store.eventsSince(since, 5000);
       const events = all.filter((e) => e.project === p && wakes(e));
-      if (events.length || Date.now() >= end) return { seq: all.length ? all.at(-1).seq : since, events: events.map((e) => ({ seq: e.seq, line: line(e) })) };
-      await new Promise((r) => setTimeout(r, 1000));
+      if (events.length || Date.now() >= end) return result(all.length ? all.at(-1).seq : since, events);
+      await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(0, end - Date.now()))));
     }
   };
-  
+
   const TOOLS = [
     tool('project_list', 'Projects in the store with task counts per status.', {}, [], () => board.projects()),
     tool('board', 'Tasks of a project, board order (priority, bugs first, number). Open ones unless status/all is given.',
@@ -80,8 +91,8 @@ export function mcpHandler(store, { actor = 'claude', cwd = process.cwd(), board
     tool('inbox', 'What waits on the user: open questions, plans to approve, stuck tasks.', PROJECT, [], (a) => board.inbox(proj(a))),
     tool('intents_pull', 'Pending requests from the UI (start, hold, queue, answer, checkpoint, push) for the orchestrator.', PROJECT, [],
       (a) => board.intentsPull(proj(a))),
-    tool('board_wait', "Block until something on the board needs the orchestrator (a UI request, the user's answer or edit, a side session reporting, waiting or ending its turn, a daemon alert), then return those events. Pass the returned seq as since next time; events: [] means the timeout passed.",
-      { ...PROJECT, since: { type: 'integer', description: 'Last seq handled; omit for now.' }, timeout: { type: 'integer', description: 'Seconds (default 600, max 1800).' } }, [], waitFor),
+    tool('board_wait', "Block until something on the board needs the orchestrator (a UI request, the user's answer or edit, a side session reporting, waiting or ending its turn, a daemon alert), then return those events, plus `waiting`: each task in work with its session's last heartbeat. Pass the returned seq as since next time; events: [] means the timeout passed. Returns within 5 minutes at most.",
+      { ...PROJECT, since: { type: 'integer', description: 'Last seq handled; omit for now.' }, timeout: { type: 'integer', description: 'Seconds (default and max 300).' } }, [], waitFor),
     tool('intent_ack', 'Mark a UI request done or refused (with a note the UI shows).', { ...PROJECT, id: str('Intent id, I-n.'), done: { type: 'boolean' }, note: str('Why, when refused.') }, ['id'],
       (a) => board.intentAck(proj(a), a.id, { done: a.done !== false, note: a.note }, actor)),
     tool('time_mark', "Mark the start of a task's phase (plan, approval, develop, test, review, merge, report, done).", { ...PROJECT, ...KEY, phase: str('Phase name.') }, ['key', 'phase'],

@@ -60,7 +60,7 @@ export function openStore(file = defaultDbPath(), { host = os.hostname() } = {})
     putProject: db.prepare(`INSERT INTO projects (id, name, root, board_dir, config) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, root = excluded.root, board_dir = excluded.board_dir, config = excluded.config`),
     projects: db.prepare('SELECT * FROM projects ORDER BY id'),
-    lastBeat: db.prepare(`SELECT at FROM events WHERE project = ? AND op = 'session.heartbeat' AND json_extract(patch, '$.session') = ?
+    lastBeat: db.prepare(`SELECT at, patch FROM events WHERE project = ? AND op = 'session.heartbeat' AND json_extract(patch, '$.session') = ?
       ORDER BY seq DESC LIMIT 1`),
   };
 
@@ -193,6 +193,8 @@ export function openStore(file = defaultDbPath(), { host = os.hostname() } = {})
       db.prepare('SELECT * FROM events WHERE project = ? AND op = ? ORDER BY seq').all(project, op).map((e) => ({ ...e, patch: JSON.parse(e.patch) })),
     // When a session last sent a heartbeat in the project (ISO), or null: claims and the land lock read liveness here.
     lastHeartbeat: (project, session) => q.lastBeat.get(project, session)?.at ?? null,
+    // the last beat itself: { at, state, note } or null
+    lastBeat: (project, session) => { const r = q.lastBeat.get(project, session); return r ? { at: r.at, ...JSON.parse(r.patch) } : null; },
     lastSeq: () => db.prepare('SELECT COALESCE(MAX(seq), 0) s FROM events').get().s,
 
     // Machine-local bookkeeping that is not board state (no event): sync cursors, GitHub maps and hashes.

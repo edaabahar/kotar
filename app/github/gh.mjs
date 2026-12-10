@@ -31,10 +31,10 @@ export function parseInclude(out) {
 }
 
 // The real transport: one `gh api` per request, JSON body on stdin.
-export const ghCli = ({ bin = 'gh' } = {}) => (method, path, body) => new Promise((resolve, reject) => {
+export const ghCli = ({ bin = 'gh', timeout = 60_000 } = {}) => (method, path, body) => new Promise((resolve, reject) => {
   const args = ['api', '-X', method, '--include', '-H', 'Accept: application/vnd.github+json', path];
   if (body !== undefined) args.push('--input', '-');
-  const child = execFile(bin, args, { maxBuffer: 1 << 28, encoding: 'utf8' }, (err, stdout) => {
+  const child = execFile(bin, args, { maxBuffer: 1 << 28, encoding: 'utf8', timeout }, (err, stdout) => {
     const r = parseInclude(stdout);
     if (r.status) return resolve(r);
     reject(new Error(`gh ${method} ${path}: ${err?.message ?? 'no response'}`));

@@ -130,7 +130,10 @@ are read and written changes:
   kotar's wake or another session's message cannot. So the kotar session does not end its turn while any task is
   new, queued, running or merge-pending: it calls `board_wait` (`since` = the last `seq` it got, `timeout: 300`) and
   handles what comes back in the same turn (`intents_pull`, `inbox`, a ready task started at once through step 3),
-  then waits again. An empty result is the 5-minute check of step 0b (no `CronCreate` in db mode). It ends the turn
+  then waits again. An empty result is the 5-minute check of step 0b (no `CronCreate` in db mode). The wait returns
+  within 5 minutes at most, and each result's `waiting` lists every task in work with its session's last heartbeat:
+  after an empty result, tell the user in one short line what it waits on (e.g. `#439 working 3 min ago, #450
+  silent 18 min`), so the watch never looks stuck; a task silent past 15 minutes gets step 0b's nudge. It ends the turn
   when none of those statuses is left, or when the user says stop, and says so.
 - **A `kotar: N events ...` wake** comes only when no turn runs. Handle it (`intents_pull`, `inbox`), but it cannot
   start sessions: for each task that could start, propose a card (`start_session`, `own_initiative`) and tell the
